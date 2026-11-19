@@ -226,6 +226,7 @@ msmemscope.stop()  # 退出采集
 |--output-path|可选|指定输出文件落盘路径，路径最大输入长度为4096。默认的落盘目录为“memscopeDumpResults”。示例：--output-path=/home/projects/output。<br> 旧参数名--output仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--log-level|可选|指定输出日志的级别，可选值有debug、info、warning、error，默认值为info。示例：--log-level=warning。<br> - **debug**：输出debug级别日志。<br> - **info**：输出info级别日志。<br> - **warning**：输出warning级别日志。<br> - **error**：输出error级别日志。<br> 旧取值warn仍兼容使用（等价于warning），但已废弃，使用时会有弃用告警提示。|
 |--compare|可选|开启Step间内存数据对比功能。仅当使用内存对比功能时，需要设置此参数。|
+|--timeout|可选|内存对比中路径构建和差异构建阶段的时间上限，单位秒，默认值为60，设置为0表示不限制。仅在compare功能开启时有效。|
 |--input-path|可选|对比文件所在的绝对目录，需输入基线文件和对比文件的目录，以逗号（全角半角逗号均可）分隔，仅在compare功能开启时有效，路径最大输入长度为4096。示例：--input-path=/home/projects/input1,/home/projects/input2。<br> 仅当使用内存对比功能时，需要设置此参数。<br> 旧参数名--input仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--pid, -p|可选|进程外控制通道附加模式：附加到已运行的目标进程（PID），进入交互式控制会话（支持tab补全），可下发启停、巡检、配置查看/修改等控制字。与--compare、直接启动命令互斥，不可同时使用。具体说明参见[进程外控制通道（动态附加）功能介绍](#进程外控制通道动态附加功能介绍)。|
 |--command, -c|可选|与--pid配合使用，单发一条控制字后退出，适合脚本化场景。示例：`msmemscope --pid 12345 --command "display memory summary"`。|
