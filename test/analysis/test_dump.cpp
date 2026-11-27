@@ -17,23 +17,40 @@
 #include <gtest/gtest.h>
 
 #define private public
+#include "data_handler.h"
 #include "dump.h"
 #undef private
 
 #include <dirent.h>
 #include <unistd.h>
+
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <future>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
 #include "bit_field.h"
 #include "event_dispatcher.h"
 #include "event_trace/trace_manager/event_trace_manager.h"
 #include "kernel_hooks/acl_hooks.h"
+#include "process.h"
 #include "securec.h"
+
+#define private public
+#include "inefficient_analyzer.h"
+#include "leak_analyzer.h"
+#undef private
 
 // 全局符号桩表与 dlsym 空指针开关定义在 test/event_trace/test_kernel_hooks.cpp
 extern std::unordered_map<std::string, void *> g_funcMocks;
@@ -92,6 +109,37 @@ protected:
             (void)unlink(path.c_str());
         }
         closedir(handle);
+    }
+
+    MemoryState *PrepareLiveState(std::initializer_list<AnalysisType> analyses)
+    {
+        Config config = GetConfig();
+        config.analysisType = 0;
+        for (auto analysis : analyses)
+        {
+            config.analysisType |= 1U << static_cast<size_t>(analysis);
+        }
+        config.dumpEventType =
+            (1U << static_cast<size_t>(EventType::ALLOC_EVENT)) | (1U << static_cast<size_t>(EventType::FREE_EVENT));
+        ConfigManager::Instance().SetConfig(config);
+        dumper->handlerMap_[0] = MakeDataHandler(config, DataType::MEMORY_EVENT, 0);
+        dumper->handlerMap_[0]->Init();
+        auto allocation = std::make_shared<MemoryEvent>();
+        allocation->eventType = EventBaseType::MALLOC;
+        allocation->eventSubType = EventSubType::PTA_CACHING;
+        allocation->poolType = PoolType::PTA_CACHING;
+        allocation->pid = 10;
+        allocation->device = 0;
+        allocation->addr = 0x1000;
+        allocation->size = 128;
+        auto *state = MemoryStateManager::GetInstance().AddEvent(allocation);
+        if (state != nullptr)
+        {
+            state->owner.AddLabel(OwnerLevel::COMPONENT, "verl");
+            state->owner.AddLabel(OwnerLevel::PROCESS, "actor");
+            state->owner.AddLabel(OwnerLevel::DETAIL_1, "weight");
+        }
+        return state;
     }
 
     Dump* dumper;
@@ -182,6 +230,37 @@ private:
     bool savedDlsymNullptr_;
 };
 
+namespace
+{
+std::string ReadDumpFile(const std::string& outputDir, int32_t device)
+{
+    const std::string dumpDir = Utility::FileCreateManager::GetInstance(outputDir).GetProjectDir() + "/device_" +
+                                std::to_string(device) + "/" + DUMP_DIR;
+    DIR* dir = opendir(dumpDir.c_str());
+    if (dir == nullptr)
+    {
+        return {};
+    }
+    std::string path;
+    while (auto* entry = readdir(dir))
+    {
+        std::string name = entry->d_name;
+        if (name != "." && name != "..")
+        {
+            path = dumpDir + "/" + name;
+            break;
+        }
+    }
+    closedir(dir);
+    if (path.empty())
+    {
+        return {};
+    }
+    std::ifstream file(path);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+}  // namespace
+
 TEST_F(DumpTest, GetInstance_Singleton)
 {
     // 判断是否返回同一个实例（只会初始化一次）,后续调用直接返回该实例的引用
@@ -200,6 +279,447 @@ TEST_F(DumpTest, EventHandle_Interface)
     MemoryState* state = new MemoryState();
 
     dumper->EventHandle(eventBase, state);
+}
+
+TEST_F(DumpTest, DumpMemoryState_only_writes_new_events)
+{
+    auto mallocEvent = std::make_shared<MemoryEvent>();
+    mallocEvent->eventType = EventBaseType::MALLOC;
+    mallocEvent->eventSubType = EventSubType::PTA_CACHING;
+    mallocEvent->poolType = PoolType::PTA_CACHING;
+    mallocEvent->device = 0;
+    mallocEvent->size = 512;
+    auto state = std::make_unique<MemoryState>(mallocEvent);
+
+    dumper->DumpMemoryState(state.get());
+    EXPECT_EQ(state->dumpedEventCount, 1);
+
+    auto freeEvent = std::make_shared<MemoryEvent>();
+    freeEvent->eventType = EventBaseType::FREE;
+    freeEvent->eventSubType = EventSubType::PTA_CACHING;
+    freeEvent->poolType = PoolType::PTA_CACHING;
+    freeEvent->device = 0;
+    freeEvent->size = 512;
+    state->events.push_back(freeEvent);
+
+    dumper->DumpMemoryState(state.get());
+    EXPECT_EQ(state->dumpedEventCount, 2);
+}
+
+TEST_F(DumpTest, trace_stop_flush_then_free_writes_each_row_once)
+{
+    char outputDir[] = "/tmp/msmemscope_dump_test_XXXXXX";
+    ASSERT_NE(mkdtemp(outputDir), nullptr);
+
+    Config config = GetConfig();
+    config.analysisType = 0;
+    config.dumpEventType = 0;
+    BitField<decltype(config.analysisType)> analysisBits;
+    analysisBits.setBit(static_cast<size_t>(AnalysisType::DECOMPOSE_ANALYSIS));
+    config.analysisType = analysisBits.getValue();
+    BitField<decltype(config.dumpEventType)> eventBits;
+    eventBits.setBit(static_cast<size_t>(EventType::ALLOC_EVENT));
+    eventBits.setBit(static_cast<size_t>(EventType::FREE_EVENT));
+    config.dumpEventType = eventBits.getValue();
+    config.enableCStack = false;
+    config.enablePyStack = false;
+    std::snprintf(config.outputDir, sizeof(config.outputDir), "%s", outputDir);
+    ConfigManager::Instance().SetConfig(config);
+    // FileCreateManager is process-wide and earlier suites may leave its test
+    // project directory pinned. Pin this case to its own temporary directory.
+    auto& fileManager = Utility::FileCreateManager::GetInstance(outputDir);
+    fileManager.SetProjectDir(outputDir);
+
+    dumper->handlerMap_[0] = MakeDataHandler(config, DataType::MEMORY_EVENT, 0);
+    dumper->handlerMap_[0]->Init();
+
+    auto mallocEvent = std::make_shared<MemoryEvent>();
+    mallocEvent->id = 1;
+    mallocEvent->timestamp = 100;
+    mallocEvent->pid = 10;
+    mallocEvent->tid = 11;
+    mallocEvent->eventType = EventBaseType::MALLOC;
+    mallocEvent->eventSubType = EventSubType::PTA_CACHING;
+    mallocEvent->poolType = PoolType::PTA_CACHING;
+    mallocEvent->device = 0;
+    mallocEvent->addr = 0x1000;
+    mallocEvent->size = 128;
+    MemoryState* state = MemoryStateManager::GetInstance().AddEvent(mallocEvent);
+    ASSERT_NE(state, nullptr);
+    state->owner.AddLabel(OwnerLevel::COMPONENT, "verl");
+    state->owner.AddLabel(OwnerLevel::PROCESS, "actor");
+    state->owner.AddLabel(OwnerLevel::DETAIL_1, "weight");
+
+    dumper->FlushLiveStates();
+
+    auto freeEvent = std::make_shared<MemoryEvent>();
+    freeEvent->id = 2;
+    freeEvent->timestamp = 200;
+    freeEvent->pid = 10;
+    freeEvent->tid = 11;
+    freeEvent->eventType = EventBaseType::FREE;
+    freeEvent->eventSubType = EventSubType::PTA_CACHING;
+    freeEvent->poolType = PoolType::PTA_CACHING;
+    freeEvent->device = 0;
+    freeEvent->addr = 0x1000;
+    ASSERT_EQ(MemoryStateManager::GetInstance().AddEvent(freeEvent), state);
+    dumper->DumpMemoryState(state);
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@weight"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+    fileManager.SetProjectDir("");
+}
+
+TEST_F(DumpTest, stop_flush_waits_for_inflight_owner_dispatch)
+{
+    const std::string outputDir = "./testmsmemscope";
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto releaseFuture = release.get_future().share();
+    // Reserve an unused subscriber slot for an in-flight analyzer callback.
+    const auto testSubscriber = static_cast<SubscriberId>(255);
+    EventDispatcher::GetInstance().Subscribe(
+        testSubscriber, {EventBaseType::MEMORY_OWNER}, EventDispatcher::Priority::High,
+        [&](std::shared_ptr<EventBase> &, MemoryState *current)
+        {
+            entered.set_value();
+            releaseFuture.wait();
+            current->owner.AddLabel(OwnerLevel::DETAIL_1, "optimizer_state");
+        },
+        "stop_flush_test");
+    auto owner = std::make_shared<MemoryOwnerEvent>();
+    owner->pid = 10;
+    owner->device = 0;
+    owner->addr = 0x1000;
+    owner->poolType = PoolType::PTA_CACHING;
+    auto dispatch = std::async(std::launch::async, [&] { Process::GetInstance().SendEvent(owner); });
+    const auto dispatchStatus = entered.get_future().wait_for(std::chrono::seconds(5));
+    if (dispatchStatus != std::future_status::ready)
+    {
+        release.set_value();
+        dispatch.get();
+        EventDispatcher::GetInstance().UnSubscribe(testSubscriber);
+        FAIL() << "Owner dispatch did not reach analyzer";
+    }
+    std::promise<void> flushStarted;
+    auto flush = std::async(std::launch::async,
+                            [&]
+                            {
+                                flushStarted.set_value();
+                                Process::GetInstance().FlushLiveStates();
+                            });
+    flushStarted.get_future().wait();
+    EXPECT_EQ(flush.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+    release.set_value();
+    dispatch.get();
+    flush.get();
+    EventDispatcher::GetInstance().UnSubscribe(testSubscriber);
+
+    auto freeEvent = std::make_shared<MemoryEvent>();
+    freeEvent->id = 2;
+    freeEvent->timestamp = 200;
+    freeEvent->pid = 10;
+    freeEvent->tid = 11;
+    freeEvent->eventType = EventBaseType::FREE;
+    freeEvent->eventSubType = EventSubType::PTA_CACHING;
+    freeEvent->poolType = PoolType::PTA_CACHING;
+    freeEvent->device = 0;
+    freeEvent->addr = 0x1000;
+    ASSERT_EQ(MemoryStateManager::GetInstance().AddEvent(freeEvent), state);
+    dumper->DumpMemoryState(state);
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@optimizer_state"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, leaks_decompose_stop_then_exit_keeps_leak_attr)
+{
+    const std::string outputDir = "./testmsmemscope";
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS, AnalysisType::LEAKS_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    {
+        // The destructor performs exit-only leak detection and PROC_EXIT dump.
+        LeakAnalyzer probe;
+    }
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("MALLOC"), std::string::npos);
+    EXPECT_NE(content.find("leak:true"), std::string::npos);
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@weight"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, enable_leaks_after_exported_stop_updates_original_malloc)
+{
+    const std::string outputDir = "./testmsmemscope";
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    ASSERT_TRUE(ConfigManager::Instance().SetConfig(
+        std::unordered_map<std::string, std::string>{{"analysis", "leaks,decompose"}}));
+    {
+        // The destructor performs exit-only leak detection and PROC_EXIT dump.
+        LeakAnalyzer probe;
+    }
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("MALLOC"), std::string::npos);
+    EXPECT_NE(content.find("leak:true"), std::string::npos);
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@weight"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, inefficient_decompose_stop_then_free_keeps_late_attr)
+{
+    const std::string outputDir = "./testmsmemscope";
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS, AnalysisType::INEFFICIENCY_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+
+    auto freeEvent = std::make_shared<MemoryEvent>();
+    freeEvent->id = 2;
+    freeEvent->timestamp = 200;
+    freeEvent->pid = 10;
+    freeEvent->tid = 11;
+    freeEvent->eventType = EventBaseType::FREE;
+    freeEvent->eventSubType = EventSubType::PTA_CACHING;
+    freeEvent->poolType = PoolType::PTA_CACHING;
+    freeEvent->device = 0;
+    freeEvent->addr = 0x1000;
+    ASSERT_EQ(MemoryStateManager::GetInstance().AddEvent(freeEvent), state);
+    auto access = std::make_shared<MemoryEvent>();
+    access->eventType = EventBaseType::ACCESS;
+    state->events.insert(state->events.end() - 1, access);
+    state->apiId = {1, 2, 5};
+    InefficientAnalyzer::PidState pidState;
+    pidState.apiId.store(5);
+    pidState.mallocApiTmpId = 4;
+    InefficientAnalyzer::GetInstance().LateDeallocation(freeEvent, state, pidState);
+    dumper->DumpMemoryState(state);
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("MALLOC"), std::string::npos);
+    EXPECT_NE(content.find("inefficient_type:late_deallocation"), std::string::npos);
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@weight"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, enable_inefficient_after_exported_stop_updates_original_malloc)
+{
+    const std::string outputDir = "./testmsmemscope";
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    ASSERT_TRUE(ConfigManager::Instance().SetConfig(
+        std::unordered_map<std::string, std::string>{{"analysis", "inefficient,decompose"}}));
+
+    auto freeEvent = std::make_shared<MemoryEvent>();
+    freeEvent->id = 2;
+    freeEvent->timestamp = 200;
+    freeEvent->pid = 10;
+    freeEvent->tid = 11;
+    freeEvent->eventType = EventBaseType::FREE;
+    freeEvent->eventSubType = EventSubType::PTA_CACHING;
+    freeEvent->poolType = PoolType::PTA_CACHING;
+    freeEvent->device = 0;
+    freeEvent->addr = 0x1000;
+    ASSERT_EQ(MemoryStateManager::GetInstance().AddEvent(freeEvent), state);
+    auto access = std::make_shared<MemoryEvent>();
+    access->eventType = EventBaseType::ACCESS;
+    state->events.insert(state->events.end() - 1, access);
+    state->apiId = {1, 2, 5};
+    InefficientAnalyzer::PidState pidState;
+    pidState.apiId.store(5);
+    pidState.mallocApiTmpId = 4;
+    InefficientAnalyzer::GetInstance().LateDeallocation(freeEvent, state, pidState);
+    dumper->DumpMemoryState(state);
+    dumper->handlerMap_[0]->FflushFile();
+    dumper->handlerMap_.erase(0);
+
+    const std::string content = ReadDumpFile(outputDir, 0);
+    EXPECT_EQ(content.find("MALLOC"), content.rfind("MALLOC"));
+    EXPECT_NE(content.find("MALLOC"), std::string::npos);
+    EXPECT_NE(content.find("inefficient_type:late_deallocation"), std::string::npos);
+    EXPECT_NE(content.find("FREE"), std::string::npos);
+    EXPECT_NE(content.find("verl@actor@weight"), std::string::npos);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, concurrent_dispatch_and_stop_flush_write_each_allocation_once)
+{
+    Config config = GetConfig();
+    config.analysisType = 1U << static_cast<size_t>(AnalysisType::DECOMPOSE_ANALYSIS);
+    ConfigManager::Instance().SetConfig(config);
+    const std::string outputDir = "./testmsmemscope";
+    dumper->handlerMap_[0] = MakeDataHandler(config, DataType::MEMORY_EVENT, 0);
+    dumper->handlerMap_[0]->Init();
+    std::atomic<bool> done{false};
+    constexpr size_t allocations = 256;
+    auto dispatch = std::async(std::launch::async,
+                               [&]
+                               {
+                                   for (size_t i = 0; i < allocations; ++i)
+                                   {
+                                       auto allocation = std::make_shared<MemoryEvent>();
+                                       allocation->eventType = EventBaseType::MALLOC;
+                                       allocation->eventSubType = EventSubType::PTA_CACHING;
+                                       allocation->poolType = PoolType::PTA_CACHING;
+                                       allocation->pid = 12;
+                                       allocation->device = 0;
+                                       allocation->addr = 0x100000 + i * 128;
+                                       allocation->size = 128;
+                                       Process::GetInstance().SendEvent(allocation);
+                                       auto access = std::make_shared<MemoryEvent>(*allocation);
+                                       access->eventType = EventBaseType::ACCESS;
+                                       Process::GetInstance().SendEvent(access);
+                                       auto free = std::make_shared<MemoryEvent>(*allocation);
+                                       free->eventType = EventBaseType::FREE;
+                                       Process::GetInstance().SendEvent(free);
+                                   }
+                                   done.store(true);
+                               });
+    auto stop = std::async(std::launch::async,
+                           [&]
+                           {
+                               do
+                               {
+                                   Process::GetInstance().FlushLiveStates();
+                                   Process::GetInstance().FlushEventFiles();
+                                   std::this_thread::yield();
+                               } while (!done.load());
+                           });
+    dispatch.get();
+    stop.get();
+    Process::GetInstance().FlushEventFiles();
+    dumper->handlerMap_.clear();
+    const std::string content = ReadDumpFile(outputDir, 0);
+    auto countRows = [&](const std::string &type)
+    {
+        size_t count = 0;
+        for (size_t offset = 0; (offset = content.find(type, offset)) != std::string::npos; offset += type.size())
+        {
+            ++count;
+        }
+        return count;
+    };
+    EXPECT_EQ(countRows("MALLOC"), allocations);
+    EXPECT_EQ(countRows("FREE"), allocations);
+}
+
+TEST_F(DumpTest, start_promotion_waits_for_inflight_dispatch)
+{
+    ASSERT_NE(PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS}), nullptr);
+    auto allocation = std::make_shared<MemoryEvent>();
+    allocation->eventType = EventBaseType::MALLOC;
+    allocation->poolType = PoolType::PTA_CACHING;
+    allocation->eventSubType = EventSubType::PTA_CACHING;
+    allocation->pid = 10;
+    allocation->device = 0;
+    allocation->addr = 0x2000;
+    allocation->size = 128;
+    auto *historical = MemoryStateManager::GetInstance().AddEvent(allocation);
+    ASSERT_NE(historical, nullptr);
+    auto free = std::make_shared<MemoryEvent>(*allocation);
+    free->eventType = EventBaseType::FREE;
+    free->isShadowEvent = true;
+    MemoryStateManager::GetInstance().AddEvent(free);
+    historical->shadowState = ShadowState::SHADOW_FREED;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto releaseFuture = release.get_future().share();
+    const auto testSubscriber = static_cast<SubscriberId>(255);
+    EventDispatcher::GetInstance().Subscribe(
+        testSubscriber, {EventBaseType::MEMORY_OWNER}, EventDispatcher::Priority::High,
+        [&](std::shared_ptr<EventBase> &, MemoryState *)
+        {
+            entered.set_value();
+            releaseFuture.wait();
+        },
+        "start_promotion_test");
+    auto owner = std::make_shared<MemoryOwnerEvent>();
+    owner->pid = 10;
+    owner->device = 0;
+    owner->addr = 0x1000;
+    auto dispatch = std::async(std::launch::async, [&] { Process::GetInstance().SendEvent(owner); });
+    auto enteredFuture = entered.get_future();
+    const auto status = enteredFuture.wait_for(std::chrono::seconds(5));
+    if (status != std::future_status::ready)
+    {
+        release.set_value();
+        dispatch.get();
+        EventDispatcher::GetInstance().UnSubscribe(testSubscriber);
+        FAIL() << "Dispatch did not reach analyzer";
+    }
+    std::promise<void> started;
+    auto promote = std::async(std::launch::async,
+                              [&]
+                              {
+                                  started.set_value();
+                                  EventTraceManager::Instance().PromoteHistoricalStates();
+                              });
+    started.get_future().wait();
+    EXPECT_EQ(promote.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+    release.set_value();
+    dispatch.get();
+    promote.get();
+    EventDispatcher::GetInstance().UnSubscribe(testSubscriber);
+    EXPECT_EQ(MemoryStateManager::GetInstance().GetState(allocation), nullptr);
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, ShouldFlushLiveStates_for_all_decompose_combinations)
+{
+    Config config{};
+    config.analysisType = 0;
+    EXPECT_FALSE(dumper->ShouldFlushLiveStates(config));
+
+    BitField<decltype(config.analysisType)> analysisBit;
+    analysisBit.setBit(static_cast<size_t>(AnalysisType::LEAKS_ANALYSIS));
+    config.analysisType = analysisBit.getValue();
+    EXPECT_FALSE(dumper->ShouldFlushLiveStates(config));
+
+    analysisBit.setBit(static_cast<size_t>(AnalysisType::DECOMPOSE_ANALYSIS));
+    config.analysisType = analysisBit.getValue();
+    EXPECT_TRUE(dumper->ShouldFlushLiveStates(config));
+
+    config.analysisType = 1U << static_cast<size_t>(AnalysisType::DECOMPOSE_ANALYSIS);
+    EXPECT_TRUE(dumper->ShouldFlushLiveStates(config));
+    config.analysisType |= 1U << static_cast<size_t>(AnalysisType::INEFFICIENCY_ANALYSIS);
+    EXPECT_TRUE(dumper->ShouldFlushLiveStates(config));
 }
 
 TEST_F(DumpTest, WritePublicEventToFile_Interface)
@@ -542,4 +1062,144 @@ TEST_F(DumpTest, DumpSystemEvent_trace_start_with_dcmi)
     EXPECT_EQ(event->attr, "\"{free:968884224,total:1073741824}\"");
 }
 
+TEST_F(DumpTest, repeated_stop_refreshes_live_owner_before_free)
+{
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+    Process::GetInstance().FlushLiveStates();
+    Process::GetInstance().FlushEventFiles();
+    for (const auto &label : {"actor_new", "actor_short", "actor_final"})
+    {
+        state->owner.AddLabel(OwnerLevel::PROCESS, label);
+        Process::GetInstance().FlushLiveStates();
+        Process::GetInstance().FlushEventFiles();
+        const auto output = ReadDumpFile("./testmsmemscope", 0);
+        EXPECT_NE(output.find(label), std::string::npos);
+        EXPECT_EQ(output.find("MALLOC"), output.rfind("MALLOC"));
+        EXPECT_EQ(state->dumpedEventCount, 1u);
+    }
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
 }
+
+TEST_F(DumpTest, failed_stop_write_keeps_cursor_retryable)
+{
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+    auto *csv = static_cast<CsvHandler *>(dumper->handlerMap_[0].get());
+    FILE *original = csv->file_;
+    csv->file_ = nullptr;
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 0u);
+    csv->file_ = original;
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    auto free = std::make_shared<MemoryEvent>(*state->events.front());
+    free->eventType = EventBaseType::FREE;
+    Process::GetInstance().SendEvent(free);
+    Process::GetInstance().FlushEventFiles();
+    const auto output = ReadDumpFile("./testmsmemscope", 0);
+    EXPECT_NE(output.find("MALLOC"), std::string::npos);
+    EXPECT_NE(output.find("FREE"), std::string::npos);
+    EXPECT_EQ(output.find("MALLOC"), output.rfind("MALLOC"));
+}
+
+class FailAccessOnceHandler : public DataHandler
+{
+   public:
+    explicit FailAccessOnceHandler(std::unique_ptr<DataHandler> inner)
+        : DataHandler(GetConfig()), inner_(std::move(inner))
+    {
+    }
+    bool Init() override { return inner_->Init(); }
+    bool Write(const std::shared_ptr<DataBase> &event) override { return inner_->Write(event); }
+    void FflushFile() override { inner_->FflushFile(); }
+    bool UpdateAllocation(const std::shared_ptr<MemoryEvent> &event, bool finalized = true) override
+    {
+        return inner_->UpdateAllocation(event, finalized);
+    }
+    bool WriteLiveEvent(const std::shared_ptr<MemoryEvent> &event) override
+    {
+        if (event->eventType == EventBaseType::ACCESS && fail_)
+        {
+            fail_ = false;
+            return false;
+        }
+        return inner_->WriteLiveEvent(event);
+    }
+
+   private:
+    std::unique_ptr<DataHandler> inner_;
+    bool fail_ = true;
+};
+
+TEST_F(DumpTest, partial_stop_retry_preserves_successful_prefix_and_access_payload)
+{
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+    auto access = std::make_shared<MemoryEvent>(*state->events.front());
+    access->eventType = EventBaseType::ACCESS;
+    access->attr = "payload:retry_marker";
+    MemoryStateManager::GetInstance().AddEvent(access);
+    Config config = GetConfig();
+    config.dumpEventType |= 1U << static_cast<size_t>(EventType::ACCESS_EVENT);
+    ConfigManager::Instance().SetConfig(config);
+    dumper->handlerMap_[0].reset(new FailAccessOnceHandler(std::move(dumper->handlerMap_[0])));
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    EXPECT_EQ(access->attr, "payload:retry_marker");
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 2u);
+    Process::GetInstance().FlushEventFiles();
+    const auto output = ReadDumpFile("./testmsmemscope", 0);
+    EXPECT_NE(output.find("retry_marker"), std::string::npos);
+    EXPECT_EQ(output.find("retry_marker"), output.rfind("retry_marker"));
+    EXPECT_EQ(output.find("MALLOC"), output.rfind("MALLOC"));
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, combined_analysis_refreshes_live_leak_annotation_at_stop)
+{
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS, AnalysisType::LEAKS_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+    Process::GetInstance().FlushLiveStates();
+    EXPECT_EQ(state->dumpedEventCount, 1u);
+    ASSERT_TRUE(MemoryStateManager::GetInstance().MarkLeak(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000}));
+    Process::GetInstance().FlushLiveStates();
+    Process::GetInstance().FlushEventFiles();
+    const auto output = ReadDumpFile("./testmsmemscope", 0);
+    EXPECT_NE(output.find("leak:true"), std::string::npos);
+    EXPECT_EQ(output.find("MALLOC"), output.rfind("MALLOC"));
+    MemoryStateManager::GetInstance().DeteleState(PoolType::PTA_CACHING, MemoryStateKey{10, 0, 0x1000});
+}
+
+TEST_F(DumpTest, failed_stop_restart_free_and_address_reuse_retries_both_generations)
+{
+    auto *state = PrepareLiveState({AnalysisType::DECOMPOSE_ANALYSIS});
+    ASSERT_NE(state, nullptr);
+    auto originalAlloc = state->events.front();
+    auto *csv = static_cast<CsvHandler *>(dumper->handlerMap_[0].get());
+    FILE *originalFile = csv->file_;
+    csv->file_ = nullptr;
+    Process::GetInstance().FlushLiveStates();
+    auto free = std::make_shared<MemoryEvent>(*originalAlloc);
+    free->eventType = EventBaseType::FREE;
+    Process::GetInstance().SendEvent(free);
+    auto next = std::make_shared<MemoryEvent>(*originalAlloc);
+    next->size = 256;
+    Process::GetInstance().SendEvent(next);
+    auto nextFree = std::make_shared<MemoryEvent>(*next);
+    nextFree->eventType = EventBaseType::FREE;
+    Process::GetInstance().SendEvent(nextFree);
+    EXPECT_EQ(dumper->pendingFinalStates_.size(), 2u);
+    csv->file_ = originalFile;
+    Process::GetInstance().FlushEventFiles();
+    EXPECT_TRUE(dumper->pendingFinalStates_.empty());
+    const auto output = ReadDumpFile("./testmsmemscope", 0);
+    size_t mallocs = 0, frees = 0;
+    for (size_t i = 0; (i = output.find("MALLOC", i)) != std::string::npos; i += 6) ++mallocs;
+    for (size_t i = 0; (i = output.find("FREE", i)) != std::string::npos; i += 4) ++frees;
+    EXPECT_EQ(mallocs, 2u);
+    EXPECT_EQ(frees, 2u);
+}
+
+}  // namespace MemScope

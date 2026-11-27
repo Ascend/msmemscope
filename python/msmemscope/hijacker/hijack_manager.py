@@ -29,6 +29,7 @@ class MemScopeHijackManager:
         self.registered_handlers = []  # 手动注册（init_framework_hooks）handler
         self.auto_registered_handlers = []  # 自动使能注册 handler（disable_decompose_hooks 释放）
         self._enabled_targets = set()  # 已注册目标集合（跨调用幂等）
+        self._enabled_registrations = set()  # 范围标签与地址回调可共享同一目标
         self._manual_decompose_init_called = False  # 会话级手动注册标记（互斥，见 3.3.1）
 
     def init_framework_hooks(self, framework: str, version: str, component: str, hook_type: str):
@@ -89,6 +90,7 @@ class MemScopeHijackManager:
         self.registered_handlers.clear()
         self.auto_registered_handlers.clear()
         self._enabled_targets.clear()
+        self._enabled_registrations.clear()
         print("[msmemscope] Info: All hijack function handlers have been released")
 
     def _enable_decompose_hooks(self):
@@ -108,10 +110,10 @@ class MemScopeHijackManager:
                     if "decompose" not in hook_type_map:
                         continue
                     for unit in memscope_hijack_map.get_hooklet_list(framework, version, component, "decompose"):
-                        target = (unit.module, unit.class_name, unit.method_name)
-                        if target in seen or target in self._enabled_targets:
+                        registration_key = unit.registration_key()
+                        if registration_key in seen or registration_key in self._enabled_registrations:
                             continue
-                        seen.add(target)
+                        seen.add(registration_key)
                         pending.append(unit)
         if not pending:
             return
@@ -139,6 +141,7 @@ class MemScopeHijackManager:
                     )
                 )
                 self._enabled_targets.add((unit.module, unit.class_name, unit.method_name))
+                self._enabled_registrations.add(unit.registration_key())
             except Exception as e:
                 print(
                     f"[msmemscope] Warning: Failed to register decompose hook for {unit.identifier}, "
@@ -160,6 +163,7 @@ class MemScopeHijackManager:
                 )
         self.auto_registered_handlers.clear()
         self._enabled_targets.clear()
+        self._enabled_registrations.clear()
 
 
 # 生成单例实例

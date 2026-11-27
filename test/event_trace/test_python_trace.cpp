@@ -17,7 +17,9 @@
 
 #include <gtest/gtest.h>
 #include <unistd.h>
+
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -28,18 +30,19 @@
 #include <mutex>
 #include <stack>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "config_info.h"
-#include "record_info.h"
 #include "cpython.h"
-#include "file.h"
-#include "file_write_manager.h"
-#include "utils.h"
 #include "data_handler.h"
 #include "event_report.h"
+#include "file.h"
+#include "file_write_manager.h"
+#include "record_info.h"
 #include "trace_manager/event_trace_manager.h"
+#include "utils.h"
 // 用例需要直接检查帧栈/忽略标记/处理器缓存，并直接调用私有 DumpTraceEvent
 // 覆盖“非法设备号直接返回”等仅内部可达的分支
 #define private public
@@ -450,4 +453,32 @@ TEST(PythonTraceIsolation, DbChildProcess)
 TEST(PythonTraceIsolation, StartStopChildProcess)
 {
     EXPECT_TRUE(RunMemScopeTestChild("PythonTraceChild.StartStopWithInterpreter"));
+}
+
+TEST(PythonTraceChild, ConcurrentNativeAndPythonStop)
+{
+    if (getenv("MSMEMSCOPE_UT_CHILD") == nullptr)
+    {
+        GTEST_SKIP() << "Isolated interpreter test";
+    }
+    Py_Initialize();
+    auto &manager = EventTraceManager::Instance();
+    manager.SetTraceStatus(EventTraceStatus::IN_TRACING);
+    ASSERT_TRUE(PyGILState_Check());
+    std::thread native([&] { manager.SetTraceStatus(EventTraceStatus::NOT_IN_TRACING); });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (manager.IsTracingEnabled() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::yield();
+    }
+    // This thread still owns the GIL. The other STOP may be waiting for it.
+    manager.SetTraceStatus(EventTraceStatus::NOT_IN_TRACING);
+    native.join();
+    EXPECT_TRUE(PyGILState_Check());
+    EXPECT_FALSE(manager.IsTracingEnabled());
+}
+
+TEST(PythonTraceIsolation, ConcurrentNativeAndPythonStopChildProcess)
+{
+    EXPECT_TRUE(RunMemScopeTestChild("PythonTraceChild.ConcurrentNativeAndPythonStop"));
 }

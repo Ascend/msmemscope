@@ -451,7 +451,7 @@ msMemScope工具通过增加Python接口，支持用户自行对代码段做描�
     |----|-----|
     |训练|支持对Ascend for PyTorch（Python原生训练）和Pytorch fsdp、fsdp2的训练过程开启内存拆解，可对训练过程中的权重、梯度、优化器状态、激活值等内存申请进行拆解分析。|
     |推理|支持为vLLM推理框架开启内存拆解功能，可对推理过程中的load_weight、profile_run、kv_cache和activate等环节的内存占用进行拆解分析。|
-    |强化学习|强化学习（verl）涉及推理和训练两个阶段，目前暂不支持内存拆解（verl的内存拆解能力规划中）；如需获取verl场景的内存快照，可使用一键分析功能，具体可参见[一键分析功能介绍](#一键分析功能介绍)。|
+    |强化学习|支持VERL推理和训练阶段的内存拆解，可区分actor、ref、critic、rm和rollout，并结合分配语义与真实Tensor地址标记weight、gradient和optimizer_state（其中ref为reference policy，rm为reward model）。|
 
 ### 自动拆解功能介绍
 
@@ -463,6 +463,7 @@ msMemScope工具通过增加Python接口，支持用户自行对代码段做描�
 |训练|pytorch fsdp1|2.6+|FSDP分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
 |训练|pytorch fsdp2|2.6-2.9、2.10+|FSDP2分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
 |推理|vllm-ascend|11.0|推理过程中的load_weight、profile_run、kv_cache、activate等环节的内存占用。|
+|强化学习|verl|v0.1-v0.9.1（按运行时结构适配）|legacy trainer/worker和engine worker中各角色的阶段内存，以及weight、gradient、optimizer_state。|
 
 > [!NOTE]
 >
@@ -626,6 +627,34 @@ msmemscope.stop()
 
 命令行模式同样无需额外参数：`msmemscope --events=alloc,free --analysis=decompose python train.py`。
 
+在VERL场景中，Ray worker是由训练主进程派生的独立进程，启动Ray之前必须先加载Python API环境，使worker继承采集配置：
+
+```bash
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
+source <msmemscope-install-path>/msmemscope/set_env.sh
+source msmemscope --load-api-env
+
+msmemscope --events=alloc,free --analysis=decompose \
+    python -m verl.trainer.main_ppo --config-path=<config_path> <other_verl_arguments>
+
+source msmemscope --unload-api-env
+```
+
+VERL适配器按已核对的版本结构登记：0.1 分支使用 `verl.trainer.ppo.*`，
+0.2～0.6 分支使用 legacy `verl.workers.*`，0.7 分支同时使用 legacy 和 engine，
+0.8～0.9 分支使用 engine。自动模式仍惰性注册，未导入的目标不会生效；
+手工注册未知未来主版本时不会把它误认为已验证版本。
+开启parameter/optimizer offload时，工具会在Tensor重新上卡后按新地址重新标记。独立vLLM-Ascend
+server进程的weight和KV Cache仍由vLLM-Ascend拆解映射负责，VERL适配器不会遍历或改写这些地址标签。
+
+完整命令可参考[VERL一键显存拆解示例](../../../example/decompose/verl/README.md)。
+
+VERL 的 `owner` 第3段既可以表示角色（`actor/ref/critic/rm`），也可以表示执行阶段
+（`infer/train/rollout`），例如 `PTA@verl@actor@weight` 和
+`PTA@verl@rollout@ops`。`rm` 只在 legacy worker 布局中产生；0.8 及之后的
+engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底标签，
+与是否显式指定 `--events=access` 无关。
+
 ### 手动接口说明
 
 一键分析功能包含两个接口。内存快照（snapshot）场景暂不支持自动使能，仍需手动调用以下接口开启。
@@ -649,8 +678,14 @@ msmemscope.stop()
     |训练|pytorch|2.6+|fsdp1|decompose|
     |训练|pytorch|2.6-2.9、2.10+|fsdp2|decompose|
     |训练|mindspeed_llm|0.12.1|training|snapshot|
+    |强化学习|verl|v0.1-v0.6.1|worker|decompose|
+    |强化学习|verl|0.7.x|worker|decompose|
     |强化学习|verl|0.7.0|TaskRunner|snapshot|
+    |强化学习|verl|v0.8-v0.9.1|worker|decompose|
 
+    > VERL 的 engine 是 `worker` 组件内部的版本布局，不是另一个手动注册组件。
+    > 0.7.x 的 `worker` 同时覆盖 legacy worker 和 engine；0.8+ 使用 engine
+    > worker。
     > 版本键说明与自动拆解一致，可参见[自动拆解功能介绍](#自动拆解功能介绍)。
     > 内存拆解（decompose）场景下钩子已自动使能，一般无需手动调用；若手动调用该接口且type为decompose，自动使能将会让位（互斥语义），以手动注册为准。
 

@@ -37,6 +37,26 @@ msMemScope工具进行内存分析后，输出的文件如[**表 1** 输出文�
 |Call Stack(Python)|Python调用栈信息（可选）。|
 |Call Stack(C)|C调用栈信息（可选）。|
 
+VERL 显存拆解的 `owner` 示例为
+`PTA@verl@actor@weight`、`PTA@verl@ref@weight` 和
+`PTA@verl@rm@weight`。其中 `actor`、`critic`、`ref`、`rm` 是角色，
+`weight`、`gradient`、`optimizer_state` 是显存类型；`ref` 表示 reference
+policy，`rm` 表示 reward model。`process_used` 和 `device_used` 仍按事件
+属性输出，不属于 VERL owner 标签。
+
+PROCESS 段也可能记录执行阶段而不是角色，例如
+`PTA@verl@rollout@ops`、`PTA@verl@train@ops`。`rm` 只适用于 legacy
+worker，0.8 及以后的 engine worker 没有独立 RM worker。`@ops` 是
+ACCESS 事件附带的算子名兜底标签；decompose 会自动采集访问信息，因此
+`--events=alloc,free` 只控制 ACCESS 行是否落盘，不控制 `@ops` 是否参与
+owner 归属。
+
+`analysis` 包含 `decompose` 时，`TRACE_STOP` 会补写存活分配尚未输出的事件，
+并刷新已输出 MALLOC 的 owner、泄漏和低效属性。后续释放或进程退出时继续更新最终属性。
+CSV 在刷新时批量替换原记录，DB 更新原记录；同一分配不新增重复 MALLOC 行。
+新补写的事件在 CSV 中可能晚于原分配时间顺序。未被 writer 接收的事件保留游标；已接收但暂未写入磁盘的内存事件由 writer 自持队列重试。
+已结束的分配在移出在线状态前转移未接收的记录，避免 FREE 或地址复用使重试数据丢失。
+
 ## memory_compare_{_timestamp_}.csv文件说明
 
 内存对比的结果文件字段解释如[**表 3** memory_compare_{_timestamp_}.csv文件字段说明](#memory_compare_{_timestamp_}.csv文件字段说明)所示。

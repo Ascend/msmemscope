@@ -52,11 +52,17 @@ else:
 
 
 def calculate_tensor_size(tensor: torch.Tensor):
-    numel = np.prod(tensor.shape)
-    element_size = tensor.itemsize
-    size = numel * element_size
+    try:
+        numel = np.prod(tensor.shape)
+        element_size = tensor.itemsize
+        size = numel * element_size
 
-    return int(size)
+        return int(size)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        # Symbolic shapes cannot always be converted to bytes. Zero explicitly
+        # marks an unknown access size; the native side still matches the access
+        # by address containment instead of treating the value as a byte count.
+        return 0
 
 
 def zip_arguments(schema: torch.FunctionSchema, args: tuple, kwargs: dict) -> Iterator:

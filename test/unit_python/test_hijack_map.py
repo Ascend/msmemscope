@@ -186,6 +186,11 @@ class TestGetHookEntries(unittest.TestCase):
         self.assertEqual(_mod.memscope_hijack_map._resolve_version_keys(version_map, "2.14.0"), ["2.14.0"])
         self.assertEqual(_mod.memscope_hijack_map._resolve_version_keys(version_map, "2.11.0"), ["2.6+"])
 
+    def test_exact_version_does_not_union_unused_wildcard(self):
+        version_map = {"2.14.0": {"a": {}}, "*": {"b": {}}}
+        self.assertEqual(_mod.memscope_hijack_map._resolve_version_keys(version_map, "2.14.0"), ["2.14.0"])
+        self.assertEqual(_mod.memscope_hijack_map._resolve_version_keys(version_map, "2.15.0"), ["*"])
+
     def test_cross_key_dedup(self):
         # 同一组件表出现在多个匹配键时按目标三元组去重
         fake_map = {
@@ -237,6 +242,83 @@ class TestGetHookEntries(unittest.TestCase):
     def test_verl_snapshot_regression(self):
         entries = _mod.memscope_hijack_map.get_hook_entries("verl", "0.7.0", "TaskRunner", "snapshot")
         self.assertEqual(len(entries), 5)
+
+    def test_verl_version_ranges_and_layouts(self):
+        expected_roots = (
+            (("0.1", "0.1rc1"), "verl.trainer.ppo."),
+            (("0.2.0.post2", "0.6.1", "0.7.0", "0.7.1"), "verl.workers."),
+            (("0.8.0", "0.9.1"), "verl.workers."),
+        )
+        for versions, module_root in expected_roots:
+            for version in versions:
+                entries = _mod.memscope_hijack_map.get_hook_entries("verl", version, "worker", "decompose")
+                self.assertTrue(entries, version)
+                self.assertTrue(all(entry[0].startswith(module_root) for entry in entries), version)
+        for version in ("0.7.0", "0.7.1"):
+            self.assertEqual(
+                _mod.memscope_hijack_map._resolve_version_keys(
+                    _mod.memscope_hijack_map.hijack_mapping["verl"], version
+                ),
+                ["0.7-0.7"],
+            )
+
+    def test_verl_targets_and_callbacks(self):
+        entries = _mod.memscope_hijack_map.get_hook_entries("verl", "0.7.0", "worker", "decompose")
+        all_targets = {
+            tuple(entry[:3])
+            for version in ("0.1", "0.2", "0.7.0", "0.8.0")
+            for entry in _mod.memscope_hijack_map.get_hook_entries("verl", version, "worker", "decompose")
+        }
+        self.assertEqual(len(all_targets), 84)
+        self.assertEqual(len(entries), 53)
+        self.assertEqual(len(_mod._verl_decompose_targets("v1")), 35)
+        self.assertEqual(len(_mod._verl_decompose_targets("v2")), 35)
+        self.assertEqual(len(_mod._verl_decompose_targets("engine")), 18)
+        self.assertEqual(len(_mod._verl_decompose_targets("v2", "engine")), 53)
+        self.assertEqual(len(_mod._verl_decompose_targets("v1", "v2", "engine")), 88)
+        self.assertTrue(all(entry[0].startswith("verl.") for entry in entries))
+        range_labels = [entry[3] for entry in entries if isinstance(entry[3], list)]
+        flattened = {label for labels in range_labels for label, _ in labels}
+        self.assertTrue({"weight", "gradient", "optimizer_state"}.isdisjoint(flattened))
+        self.assertTrue({"train", "infer", "rollout"}.issubset(flattened))
+        callbacks = {(entry[1], entry[2]): entry[3] for entry in entries if callable(entry[3])}
+        self.assertIs(callbacks[("TrainingWorker", "reset")], _mod.VerlTaggers.tag_engine_training_reset)
+        self.assertIs(callbacks[("FSDPEngine", "optimizer_step")], _mod.VerlTaggers.tag_engine_optimizer_step)
+
+    def test_verl_legacy_fsdp_keeps_range_and_callback_on_same_target(self):
+        entries = _mod.memscope_hijack_map.get_hook_entries("verl", "0.6.1", "worker", "decompose")
+        update_ranges = [
+            entry
+            for entry in entries
+            if entry[0].endswith("fsdp_workers")
+            and entry[1] == "ActorRolloutRefWorker"
+            and entry[2] == "update_actor"
+            and isinstance(entry[3], list)
+        ]
+        update_callbacks = [
+            entry
+            for entry in entries
+            if entry[0].endswith("fsdp_workers")
+            and entry[1] == "ActorRolloutRefWorker"
+            and entry[2] == "update_actor"
+            and callable(entry[3])
+        ]
+        self.assertEqual(len(update_ranges), 1)
+        self.assertEqual(len(update_callbacks), 1)
+        self.assertEqual(update_ranges[0][3], [("verl", C), ("train", P)])
+
+        rollout_entries = [
+            entry
+            for entry in entries
+            if entry[0].endswith("fsdp_workers")
+            and entry[1] == "ActorRolloutRefWorker"
+            and entry[2] == "generate_sequences"
+        ]
+        self.assertEqual(len(rollout_entries), 1)
+        self.assertEqual(rollout_entries[0][3], [("verl", C), ("rollout", P)])
+
+    def test_no_unused_wildcard_version_branch_in_verl(self):
+        self.assertNotIn("*", _mod.memscope_hijack_map.hijack_mapping["verl"])
 
 
 class TestGetHookletList(unittest.TestCase):

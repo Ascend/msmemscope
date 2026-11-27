@@ -20,6 +20,7 @@
 
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "analyzer_base.h"
 #include "config_info.h"
@@ -34,12 +35,17 @@ class Dump : public AnalyzerBase
    public:
     static Dump& GetInstance();
     void EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state) override;
-    const char* GetName() const override;          // "dump"(控制通道display analyzer)
-    void DumpHistoricalState(MemoryState* state);  // 落盘完整MemoryState（用于影子FREE转正）
+    const char* GetName() const override;  // "dump"(控制通道display analyzer)
     void WritePublicEventToFile();
-    void FflushEventToFile() const;
+    void FflushEventToFile();
 
    private:
+    friend class Process;
+    void DumpHistoricalState(MemoryState* state);  // 落盘完整MemoryState（用于影子FREE转正）
+    void FlushLiveStates();
+    void FinalizeState(MemoryState* state);
+    void RetryFinalStates();
+    std::unordered_map<uint64_t, MemoryState> pendingFinalStates_;
     explicit Dump();
     ~Dump() override;
     Dump(const Dump&) = delete;
@@ -47,8 +53,9 @@ class Dump : public AnalyzerBase
     Dump(Dump&& other) = delete;
     Dump& operator=(Dump&& other) = delete;
 
-    void DumpMemoryState(MemoryState* state);
-    void DumpMemoryEvent(std::shared_ptr<MemoryEvent>& event, MemoryState* state);
+    bool DumpMemoryState(MemoryState* state, bool liveSnapshot = false);
+    bool DumpMemoryEvent(std::shared_ptr<MemoryEvent>& event, MemoryState* state, bool liveSnapshot = false,
+                         bool updateAllocation = false);
 
     void DumpMstxEvent(std::shared_ptr<MstxEvent>& event);
     void DumpOpLaunchEvent(std::shared_ptr<OpLaunchEvent>& event);
@@ -58,11 +65,13 @@ class Dump : public AnalyzerBase
     void DumpOOMTriggerEvent(const std::shared_ptr<OOMTriggerEvent>& event);
     void DumpOOMMemRecordEvent(const std::shared_ptr<OOMMemRecordEvent>& event);
 
-    void WriteToFile(const std::shared_ptr<EventBase>& event);
+    bool WriteToFile(const std::shared_ptr<EventBase>& event);
     bool ShouldDumpEvent(EventBaseType type, const Config& config) const;
+    bool ShouldFlushLiveStates(const Config& config) const;
 
     std::unordered_map<int32_t, std::unique_ptr<DataHandler>> handlerMap_;
     std::vector<std::shared_ptr<EventBase>> sharedEventLists_;
+    std::unordered_map<uint64_t, std::unordered_set<int32_t>> publicDelivered_;
 };
 
 }  // namespace MemScope

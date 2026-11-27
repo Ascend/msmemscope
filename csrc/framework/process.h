@@ -53,6 +53,9 @@ class Process
     static Process &GetInstance();
     void Launch(const std::vector<std::string> &execParams);
     bool SendEvent(std::shared_ptr<EventBase> event);
+    void PromoteHistoricalStates();
+    void FlushLiveStates();
+    void FlushEventFiles();
 
    private:
     void SetPreloadEnv();

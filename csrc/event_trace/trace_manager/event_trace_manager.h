@@ -151,7 +151,8 @@ class EventTraceManager
     void InitTraceStatus();  // 命令行拉起时有一个初始化状态
 
     std::mutex mutex_;
-    EventTraceStatus status_ = EventTraceStatus::NOT_IN_TRACING;
+    std::recursive_mutex transitionMutex_;
+    std::atomic<EventTraceStatus> status_{EventTraceStatus::NOT_IN_TRACING};
 
     std::atomic<bool> aclInit_{false};
     std::atomic<bool> deviceReady_{false};

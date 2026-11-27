@@ -38,10 +38,12 @@ initialize_kv_cache_tensors)不使用范围标记条目, 其 carve 发生在空�
 本模块不依赖 torch/torch_npu/vllm, 通过鸭子类型访问张量地址, 避免导入耦合。
 """
 
-from typing import Dict, Optional
+import weakref
+from collections.abc import Mapping
+from typing import Dict, Iterable, Optional
 
 from .._msmemscope import _describer
-from ..describe import COMPONENT, DETAIL_1, DETAIL_2
+from ..describe import COMPONENT, DETAIL_1, DETAIL_2, PROCESS
 
 # vllm 分级标签常量(显式分级: 组件@细化1@细化2)
 _VLLM_WEIGHTS = [("vllm", COMPONENT), ("weights", DETAIL_1)]
@@ -50,6 +52,11 @@ _VLLM_WEIGHTS_DRAFTER = [("vllm", COMPONENT), ("weights", DETAIL_1), ("drafter",
 _VLLM_KV_ATTN = [("vllm", COMPONENT), ("kv_cache", DETAIL_1), ("attn", DETAIL_2)]
 _VLLM_KV_MAMBA = [("vllm", COMPONENT), ("kv_cache", DETAIL_1), ("mamba", DETAIL_2)]
 _VLLM_KV_HIDDEN_STATE = [("vllm", COMPONENT), ("kv_cache", DETAIL_1), ("hidden_state", DETAIL_2)]
+
+_VERL_WEIGHT = "weight"
+_VERL_GRADIENT = "gradient"
+_VERL_OPTIMIZER_STATE = "optimizer_state"
+_MISSING = object()
 
 # ---------------------------------------------------------------------------
 # 通用辅助(跨框架): 张量地址提取与去重打标
@@ -63,7 +70,7 @@ def _tensor_addr(tensor) -> Optional[int]:
     通过鸭子类型识别, 不强制依赖 torch.distributed.tensor。
     """
     local = getattr(tensor, "_local_tensor", None)
-    if local is not None:
+    if callable(getattr(local, "data_ptr", None)):
         tensor = local
     data_ptr = getattr(tensor, "data_ptr", None)
     if data_ptr is None:
@@ -85,9 +92,14 @@ def _describe_tensor_addr(tensor, labels: list, seen: Optional[set] = None) -> N
     if addr is None:
         return
     if seen is not None:
-        if addr in seen:
-            return
-        seen.add(addr)
+        should_describe = getattr(seen, "should_describe", None)
+        if callable(should_describe):
+            if not should_describe(tensor, addr):
+                return
+        else:
+            if addr in seen:
+                return
+            seen.add(addr)
     _describer.describe_addr(addr, labels)
 
 
@@ -235,3 +247,499 @@ class VllmAscendTaggers:
                 for name in layer_names:
                     specs[name] = spec
         return specs
+
+
+# ---------------------------------------------------------------------------
+# VERL: persistent training-state address tagging
+# ---------------------------------------------------------------------------
+
+
+def _local_tensor(tensor):
+    """Return the storage-bearing tensor for DTensor/FSDP wrappers."""
+    local = getattr(tensor, "_local_tensor", None)
+    return local if callable(getattr(local, "data_ptr", None)) else tensor
+
+
+def _iter_modules(module) -> Iterable[object]:
+    """Normalize a module, ModuleList, or virtual-pipeline module sequence."""
+    if module is None:
+        return
+    if isinstance(module, (list, tuple)):
+        for item in module:
+            yield from _iter_modules(item)
+        return
+    yield module
+
+
+def _iter_module_tensors(module, visited: Optional[set] = None) -> Iterable[object]:
+    if visited is None:
+        visited = set()
+    for item in _iter_modules(module):
+        if item is None or id(item) in visited:
+            continue
+        visited.add(id(item))
+        named_parameters = getattr(item, "named_parameters", None)
+        if callable(named_parameters):
+            for _, parameter in named_parameters():
+                yield parameter
+        named_buffers = getattr(item, "named_buffers", None)
+        if callable(named_buffers):
+            for _, buffer in named_buffers():
+                yield buffer
+        flat_parameter = getattr(item, "_flat_param", None)
+        if flat_parameter is not None:
+            yield flat_parameter
+        for attr in ("_fsdp_wrapped_module", "module"):
+            wrapped = getattr(item, attr, None)
+            if wrapped is not None and wrapped is not item:
+                yield from _iter_module_tensors(wrapped, visited)
+
+
+def _iter_tensor_values(value, visited: Optional[set] = None) -> Iterable[object]:
+    """Walk optimizer-state containers without importing torch."""
+    if visited is None:
+        visited = set()
+    if value is None:
+        return
+    value_id = id(value)
+    if value_id in visited:
+        return
+    visited.add(value_id)
+    if callable(getattr(_local_tensor(value), "data_ptr", None)):
+        yield value
+        return
+    if isinstance(value, Mapping):
+        for item in value.values():
+            yield from _iter_tensor_values(item, visited)
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            yield from _iter_tensor_values(item, visited)
+
+
+def _iter_optimizer_state_tensors(optimizer, visited: Optional[set] = None) -> Iterable[object]:
+    """Walk standard and Megatron optimizer state, excluding param_groups parameters."""
+    if optimizer is None:
+        return
+    if visited is None:
+        visited = set()
+    optimizer_id = id(optimizer)
+    if optimizer_id in visited:
+        return
+    visited.add(optimizer_id)
+
+    state = getattr(optimizer, "state", None)
+    if isinstance(state, Mapping):
+        for value in state.values():
+            yield from _iter_tensor_values(value)
+
+    for attr in ("shard_fp32_from_float16_groups", "fp32_from_float16_groups"):
+        yield from _iter_tensor_values(getattr(optimizer, attr, None))
+
+    chained = getattr(optimizer, "chained_optimizers", None)
+    if chained is not None:
+        for inner in chained:
+            yield from _iter_optimizer_state_tensors(inner, visited)
+
+    inner = getattr(optimizer, "optimizer", None)
+    if inner is not None and inner is not optimizer:
+        yield from _iter_optimizer_state_tensors(inner, visited)
+
+
+def _describe_npu_tensors(tensors: Iterable[object], labels: list, seen: Optional[set] = None) -> None:
+    if seen is None:
+        seen = set()
+    for tensor in tensors:
+        tensor = _local_tensor(tensor)
+        device = getattr(tensor, "device", None)
+        if device is not None and str(device).startswith("npu"):
+            _describe_tensor_addr(tensor, labels, seen)
+
+
+def _verl_labels(role: str, memory_type: str) -> list:
+    return [("verl", COMPONENT), (role, PROCESS), (memory_type, DETAIL_1)]
+
+
+def _config_value(config, name: str, default=None):
+    if isinstance(config, Mapping):
+        return config.get(name, default)
+    return getattr(config, name, default)
+
+
+def _infer_engine_worker_role(worker) -> Optional[str]:
+    """Infer the role before ``TrainingWorker.reset`` allocates NPU memory."""
+    config = getattr(worker, "config", None)
+    model_type = _config_value(config, "model_type")
+    optimizer_config = _config_value(config, "optimizer_config", _MISSING)
+    engine_config = _config_value(config, "engine_config")
+    forward_only = bool(_config_value(engine_config, "forward_only", False))
+    if model_type == "value_model":
+        return "critic"
+    if forward_only:
+        return "ref"
+    if optimizer_config is _MISSING:
+        return None
+    if optimizer_config is None:
+        return "ref"
+    return "actor"
+
+
+def _infer_engine_role(engine) -> Optional[str]:
+    """Infer an engine role from engine-local state without a process context."""
+    if engine is None:
+        return None
+    class_name = type(engine).__name__.lower()
+    if "valuehead" in class_name or "value_head" in class_name or "critic" in class_name:
+        return "critic"
+    engine_config = getattr(engine, "engine_config", None)
+    if bool(_config_value(engine_config, "forward_only", False)):
+        return "ref"
+    registered_role = _VERL_ROLES.lookup(getattr(engine, "module", None))
+    if registered_role is not None:
+        return registered_role
+    # Actor cannot be inferred safely from the engine class: actor, ref, and
+    # critic may share an engine implementation. Require worker registration.
+    return None
+
+
+def _tag_training_state(module, optimizer, role: str, force: bool = False) -> None:
+    """Tag the currently resident weight, gradient, and optimizer-state tensors."""
+    module_tensors = []
+    gradients = []
+    for parameter in _iter_module_tensors(module):
+        module_tensors.append(parameter)
+        grad = getattr(parameter, "grad", None)
+        if grad is not None:
+            gradients.append(grad)
+        main_grad = getattr(parameter, "main_grad", None)
+        if main_grad is not None:
+            gradients.append(main_grad)
+
+    seen = _TRAINING_STATE_CACHE.get_seen(module, optimizer, role, force=force)
+    seen.begin_update()
+    try:
+        _describe_npu_tensors(module_tensors, _verl_labels(role, _VERL_WEIGHT), seen)
+        _describe_npu_tensors(gradients, _verl_labels(role, _VERL_GRADIENT), seen)
+        _describe_npu_tensors(
+            _iter_optimizer_state_tensors(optimizer),
+            _verl_labels(role, _VERL_OPTIMIZER_STATE),
+            seen,
+        )
+    finally:
+        seen.end_update()
+
+
+def _iter_registry_objects(obj) -> Iterable[object]:
+    """Flatten module/optimizer containers without retaining their elements."""
+    if isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from _iter_registry_objects(item)
+        return
+    if isinstance(obj, Mapping):
+        for item in obj.values():
+            yield from _iter_registry_objects(item)
+        return
+    yield obj
+
+
+class _IdentityRoleRegistry:
+    """Identity-safe role registry backed only by weak references."""
+
+    def __init__(self):
+        self._entries = {}
+
+    def register(self, obj, role: str) -> None:
+        for item in _iter_registry_objects(obj):
+            if item is None:
+                continue
+            object_id = id(item)
+            try:
+                reference = weakref.ref(item, lambda _, key=object_id: self._entries.pop(key, None))
+            except TypeError:
+                continue
+            self._entries[object_id] = (reference, role)
+
+    def lookup(self, obj) -> Optional[str]:
+        roles = set()
+        for item in _iter_registry_objects(obj):
+            if item is None:
+                continue
+            entry = self._entries.get(id(item))
+            if entry is None:
+                continue
+            reference, role = entry
+            if reference() is item:
+                roles.add(role)
+        return roles.pop() if len(roles) == 1 else None
+
+
+class _TrainingStateCache:
+    """Cache tagged addresses per live module/optimizer set without owning objects."""
+
+    def __init__(self):
+        self._entries = {}
+
+    @staticmethod
+    def _objects(module, optimizer):
+        return (*_iter_registry_objects(module), *_iter_registry_objects(optimizer))
+
+    def _prune(self):
+        dead = [key for key, (refs, _) in self._entries.items() if not refs or any(ref() is None for ref in refs)]
+        for key in dead:
+            self._entries.pop(key, None)
+
+    def get_seen(self, module, optimizer, role: str, force: bool = False) -> set:
+        objects = [obj for obj in self._objects(module, optimizer) if obj is not None]
+        key = (role, tuple(id(obj) for obj in objects))
+        self._prune()
+        if key in self._entries:
+            seen = self._entries[key][1]
+            if force:
+                seen.clear()
+            return seen
+
+        refs = []
+        for obj in objects:
+            try:
+                refs.append(weakref.ref(obj))
+            except TypeError:
+                continue
+        seen = _TrainingStateSeen()
+        if refs:
+            self._entries[key] = (refs, seen)
+        return seen
+
+
+class _TrainingStateSeen:
+    """Remember tensor identity per address so allocator address reuse is retagged."""
+
+    def __init__(self):
+        self._entries = {}
+        self._updated_addresses = set()
+
+    def begin_update(self):
+        self._updated_addresses.clear()
+
+    def end_update(self):
+        self._updated_addresses.clear()
+
+    def should_describe(self, tensor, addr: int) -> bool:
+        if addr in self._updated_addresses:
+            return False
+        tensor = _local_tensor(tensor)
+        tensor_id = id(tensor)
+        entry = self._entries.get(addr)
+        if entry is not None:
+            registered_id, reference = entry
+            if registered_id == tensor_id and (reference is None or reference() is tensor):
+                return False
+
+        try:
+            reference = weakref.ref(tensor)
+        except TypeError:
+            reference = None
+        self._entries[addr] = (tensor_id, reference)
+        self._updated_addresses.add(addr)
+        return True
+
+    def clear(self):
+        self._entries.clear()
+        self._updated_addresses.clear()
+
+
+_VERL_ROLES = _IdentityRoleRegistry()
+_TRAINING_STATE_CACHE = _TrainingStateCache()
+_VERL_WARNED = set()
+
+
+def _register_training_state(module, optimizer, role: str) -> None:
+    _VERL_ROLES.register(module, role)
+    _VERL_ROLES.register(optimizer, role)
+    _tag_training_state(module, optimizer, role, force=True)
+
+
+def _tag_owner(
+    owner,
+    module_attr: str,
+    optimizer_attr: Optional[str],
+    role: str,
+    register: bool = False,
+    force: bool = False,
+) -> None:
+    module = getattr(owner, module_attr, None)
+    optimizer = getattr(owner, optimizer_attr, None) if optimizer_attr is not None else None
+    if register:
+        _register_training_state(module, optimizer, role)
+    else:
+        _tag_training_state(module, optimizer, role, force=force)
+
+
+def _legacy_actor_state(worker):
+    actor = getattr(worker, "actor", None)
+    module = getattr(worker, "actor_module_fsdp", None)
+    optimizer = getattr(worker, "actor_optimizer", None)
+    if actor is not None:
+        module = getattr(actor, "actor_module", None) or module
+        optimizer = getattr(actor, "actor_optimizer", None) or optimizer
+    return module, optimizer
+
+
+def _warn_once(key, message: str) -> None:
+    if key in _VERL_WARNED:
+        return
+    _VERL_WARNED.add(key)
+    print(f"[msmemscope] Warning: {message}")
+
+
+def _first_arg_or_kwarg(args, kwargs, *names):
+    for name in names:
+        if name in kwargs:
+            return kwargs[name]
+    return args[0] if args else None
+
+
+def _engine_state(engine):
+    module = getattr(engine, "module", None)
+    optimizer = getattr(engine, "optimizer", None)
+    if module is None:
+        _warn_once(
+            ("engine-module", type(engine)),
+            f"VERL engine {type(engine).__name__} has no module attribute",
+        )
+        return None, None
+    return module, optimizer
+
+
+def _tag_engine(engine, role: Optional[str] = None, register: bool = False, force: bool = False) -> None:
+    role = _infer_engine_role(engine) if role is None else role
+    if role is None:
+        return
+    module, optimizer = _engine_state(engine)
+    if module is not None:
+        if register:
+            _register_training_state(module, optimizer, role)
+        else:
+            _tag_training_state(module, optimizer, role, force=force)
+
+
+class VerlTaggers:
+    """Address taggers shared by all known legacy and engine VERL layouts."""
+
+    @staticmethod
+    def tag_actor_init(ret, *args, **kwargs) -> None:
+        actor = args[0] if args else None
+        optimizer = getattr(actor, "actor_optimizer", None)
+        role = "ref" if optimizer is None else "actor"
+        _tag_owner(actor, "actor_module", "actor_optimizer", role, register=True)
+
+    @staticmethod
+    def tag_actor_step(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "actor_module", "actor_optimizer", "actor")
+
+    @staticmethod
+    def tag_critic_init(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "critic_module", "critic_optimizer", "critic", register=True)
+
+    @staticmethod
+    def tag_critic_step(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "critic_module", "critic_optimizer", "critic")
+
+    @staticmethod
+    def tag_legacy_actor_worker_init(ret, *args, **kwargs) -> None:
+        """Refresh legacy FSDP actor/ref state after worker model construction."""
+        worker = args[0] if args else None
+        actor_module, actor_optimizer = _legacy_actor_state(worker)
+        _register_training_state(actor_module, actor_optimizer, "actor")
+        ref_module = getattr(worker, "ref_module_fsdp", None)
+        if ref_module is not None:
+            _register_training_state(ref_module, None, "ref")
+
+    @staticmethod
+    def tag_legacy_actor_worker_update(ret, *args, **kwargs) -> None:
+        """Capture post-update resident actor state before optional offload."""
+        module, optimizer = _legacy_actor_state(args[0] if args else None)
+        _tag_training_state(module, optimizer, "actor")
+
+    @staticmethod
+    def tag_legacy_critic_worker_init(ret, *args, **kwargs) -> None:
+        """Refresh legacy FSDP critic state after worker model construction."""
+        _tag_owner(args[0] if args else None, "critic_module", "critic_optimizer", "critic", register=True)
+
+    @staticmethod
+    def tag_legacy_critic_worker_update(ret, *args, **kwargs) -> None:
+        """Capture post-update resident critic state before optional offload."""
+        _tag_owner(args[0] if args else None, "critic_module", "critic_optimizer", "critic")
+
+    @staticmethod
+    def tag_fsdp_reward_init(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "reward_module", None, "rm", register=True)
+
+    @staticmethod
+    def tag_loaded_model(ret, *args, **kwargs) -> None:
+        module = _first_arg_or_kwarg(args, kwargs, "model", "module", "module_list", "models")
+        role = _VERL_ROLES.lookup(module)
+        if role is None:
+            _warn_once(
+                ("loaded-model", type(module)),
+                "skipping unregistered VERL model after device load",
+            )
+            return
+        _tag_training_state(module, None, role, force=True)
+
+    @staticmethod
+    def tag_loaded_optimizer(ret, *args, **kwargs) -> None:
+        optimizer = _first_arg_or_kwarg(args, kwargs, "optimizer", "optimizers")
+        role = _VERL_ROLES.lookup(optimizer)
+        if role is None:
+            _warn_once(
+                ("loaded-optimizer", type(optimizer)),
+                "skipping unregistered VERL optimizer after device load",
+            )
+            return
+        _describe_npu_tensors(
+            _iter_optimizer_state_tensors(optimizer),
+            _verl_labels(role, _VERL_OPTIMIZER_STATE),
+        )
+
+    @staticmethod
+    def tag_megatron_reward_init(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "reward_model_module", None, "rm", register=True)
+
+    @staticmethod
+    def tag_megatron_reward_load(ret, *args, **kwargs) -> None:
+        _tag_owner(args[0] if args else None, "reward_model_module", None, "rm", force=True)
+
+    @staticmethod
+    def tag_engine_actor_ref_init(ret, *args, **kwargs) -> None:
+        worker = args[0] if args else None
+        for attr, role in (("actor", "actor"), ("ref", "ref")):
+            training_worker = getattr(worker, attr, None)
+            engine = getattr(training_worker, "engine", None)
+            if engine is not None:
+                _tag_engine(engine, role, register=True)
+
+    @staticmethod
+    def tag_engine_training_reset(ret, *args, **kwargs) -> None:
+        worker = args[0] if args else None
+        _tag_engine(getattr(worker, "engine", None), _infer_engine_worker_role(worker), register=True)
+
+    @staticmethod
+    def tag_engine_context_enter(ret, *args, **kwargs) -> None:
+        context = args[0] if args else None
+        _tag_engine(getattr(context, "engine", None))
+
+    @staticmethod
+    def tag_engine_to(ret, *args, **kwargs) -> None:
+        """Refresh resident VERL tensors after an explicit engine load/offload."""
+        engine = args[0] if args else None
+        device = kwargs.get("device", args[1] if len(args) > 1 else None)
+        if device is not None and str(device).startswith("cpu"):
+            # Do not relabel on CPU offload. Some FSDP parameter views can keep
+            # their old NPU storage alive; its existing weight owner remains
+            # valid until the allocator frees that block. Reload tags new NPU
+            # addresses independently.
+            return
+        _tag_engine(engine, force=True)
+
+    @staticmethod
+    def tag_engine_optimizer_step(ret, *args, **kwargs) -> None:
+        _tag_engine(args[0] if args else None)

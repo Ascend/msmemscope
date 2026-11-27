@@ -17,21 +17,28 @@
 
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-port.h>
-#include <string>
-#include <memory>
+#include <signal.h>
+#include <sys/resource.h>
+
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
+
 #include "config_info.h"
-#include "record_info.h"
-#include "utils.h"
-#include "file.h"
-#include "securec.h"
-#include "utility/log.h"
 #include "constant.h"
 #include "event.h"
+#include "file.h"
 #include "python_trace_event.h"
+#include "record_info.h"
+#include "securec.h"
+#include "utility/log.h"
+#include "utils.h"
 // 注入用例需要直接操作 handler 的文件句柄/语句句柄（置空、替换为 /dev/full、保留未 finalize 语句）
 #define private public
 #include "data_handler.h"
@@ -337,7 +344,8 @@ TEST_F(DataHandlerTest, DataHandlerExtra_CsvFprintfFailedExpectFalse)
 
     auto event = std::make_shared<EventBase>();
     event->eventType = EventBaseType::MALLOC;
-    EXPECT_FALSE(handler.Write(event));
+    EXPECT_TRUE(handler.Write(event));
+    EXPECT_FALSE(handler.pendingRecords_.empty());
 }
 
 // CsvHandler：python trace 事件写失败时 WriteTraceEvent 返回 false
@@ -413,4 +421,267 @@ TEST_F(DataHandlerTest, DataHandlerExtra_DbTraceStepFailedExpectFalse)
     auto trace = std::make_shared<TraceEvent>();
     trace->info = "func";
     EXPECT_FALSE(handler.Write(trace));
+}
+
+namespace
+{
+std::string ReadHandlerFile(FILE* file)
+{
+    const std::string path = "/proc/self/fd/" + std::to_string(fileno(file));
+    std::ifstream input(path);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+std::shared_ptr<MemoryEvent> LiveRow(const std::string& name)
+{
+    auto event = std::make_shared<MemoryEvent>();
+    event->eventType = EventBaseType::MALLOC;
+    event->eventSubType = EventSubType::PTA_CACHING;
+    event->pid = getpid();
+    event->device = 0;
+    event->name = name;
+    event->attr = "\"{owner:PTA@verl@actor@weight}\"";
+    return event;
+}
+}  // namespace
+
+TEST_F(DataHandlerTest, csv_allocation_updates_preserve_multiline_records_and_live_offsets)
+{
+    char directory[] = "/tmp/msmemscope_update_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    CsvHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto first = LiveRow("unique_first");
+    first->pyCallStack = "\"first frame\nsecond frame\"";
+    auto second = LiveRow("unique_second");
+    ASSERT_TRUE(handler.WriteLiveAllocation(first));
+    ASSERT_TRUE(handler.WriteLiveAllocation(second));
+    first->attr = "\"{owner:PTA@verl@actor@weight,leak:true}\"";
+    ASSERT_TRUE(handler.UpdateAllocation(first));
+    handler.FflushFile();
+    auto appended = LiveRow("unique_appended");
+    ASSERT_TRUE(handler.Write(appended));
+    second->attr = "\"{inefficient_type:late_deallocation}\"";
+    ASSERT_TRUE(handler.UpdateAllocation(second));
+    handler.FflushFile();
+    auto final = LiveRow("unique_final");
+    ASSERT_TRUE(handler.Write(final));
+    handler.FflushFile();
+    const auto content = ReadHandlerFile(handler.file_);
+    for (const auto& name : {"unique_first", "unique_second", "unique_appended", "unique_final"})
+    {
+        EXPECT_NE(content.find(name), std::string::npos);
+        EXPECT_EQ(content.find(name), content.rfind(name));
+    }
+    EXPECT_NE(content.find(first->pyCallStack), std::string::npos);
+    EXPECT_NE(content.find(first->attr), std::string::npos);
+    EXPECT_NE(content.find(second->attr), std::string::npos);
+    EXPECT_TRUE(handler.liveAllocations_.empty());
+    EXPECT_TRUE(handler.allocationUpdates_.empty());
+}
+
+TEST_F(DataHandlerTest, csv_failed_rewrite_retains_original_and_pending_updates_for_retry)
+{
+    char directory[] = "/tmp/msmemscope_retry_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    CsvHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto event = LiveRow("retry_allocation");
+    ASSERT_TRUE(handler.WriteLiveAllocation(event));
+    handler.FflushFile();
+    const auto before = ReadHandlerFile(handler.file_);
+    event->attr = "\"{leak:true}\"";
+    ASSERT_TRUE(handler.UpdateAllocation(event));
+    // Force a short read after the real update has already been copied to the
+    // temporary file. The original must survive and a later flush must retry.
+    const auto invalidOffset = static_cast<off_t>(before.size() + 1024);
+    handler.allocationUpdates_[invalidOffset] = {1, "unreachable\n"};
+    handler.FflushFile();
+    EXPECT_EQ(ReadHandlerFile(handler.file_), before);
+    EXPECT_FALSE(handler.allocationUpdates_.empty());
+    handler.allocationUpdates_.erase(invalidOffset);
+    handler.FflushFile();
+    const auto after = ReadHandlerFile(handler.file_);
+    EXPECT_NE(after.find(event->attr), std::string::npos);
+    EXPECT_EQ(after.find("retry_allocation"), after.rfind("retry_allocation"));
+    EXPECT_TRUE(handler.allocationUpdates_.empty());
+}
+
+TEST_F(DataHandlerTest, db_allocation_update_changes_original_row_without_duplicate_malloc)
+{
+    char directory[] = "/tmp/msmemscope_db_update_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    config.dataFormat = static_cast<uint8_t>(DataFormat::DB);
+    DbHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto event = LiveRow("db_allocation");
+    auto previous = LiveRow("db_previous_allocation");
+    previous->addr = event->addr;
+    ASSERT_TRUE(handler.Write(previous));
+    ASSERT_TRUE(handler.WriteLiveAllocation(event));
+    event->attr = "\"{leak:true,inefficient_type:late_deallocation}\"";
+    ASSERT_TRUE(handler.UpdateAllocation(event));
+    sqlite3_stmt* query = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(handler.dataFileDb_,
+                                 "SELECT COUNT(*), Attr FROM memscope_dump WHERE Event='MALLOC' AND ID=?", -1, &query,
+                                 nullptr),
+              SQLITE_OK);
+    sqlite3_bind_int64(query, 1, event->id);
+    ASSERT_EQ(sqlite3_step(query), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(query, 0), 1);
+    const std::string attr = reinterpret_cast<const char*>(sqlite3_column_text(query, 1));
+    EXPECT_NE(attr.find("leak"), std::string::npos);
+    EXPECT_NE(attr.find("true"), std::string::npos);
+    EXPECT_NE(attr.find("late_deallocation"), std::string::npos);
+    sqlite3_finalize(query);
+    ASSERT_EQ(sqlite3_prepare_v2(handler.dataFileDb_, "SELECT Attr FROM memscope_dump WHERE ID=?", -1, &query, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_int64(query, 1, previous->id);
+    ASSERT_EQ(sqlite3_step(query), SQLITE_ROW);
+    const std::string previousAttr = reinterpret_cast<const char*>(sqlite3_column_text(query, 0));
+    EXPECT_EQ(previousAttr.find("leak"), std::string::npos);
+    sqlite3_finalize(query);
+}
+
+TEST_F(DataHandlerTest, db_live_updates_remain_refreshable_until_finalized)
+{
+    char directory[] = "/tmp/msmemscope_db_refresh_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    DbHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto event = LiveRow("refreshable");
+    ASSERT_TRUE(handler.WriteLiveAllocation(event));
+    ASSERT_TRUE(handler.UpdateAllocation(event, false));
+    for (const auto& owner : {"owner_long_label", "short", "final_owner"})
+    {
+        event->attr = std::string("\"{owner:") + owner + "}\"";
+        ASSERT_TRUE(handler.UpdateAllocation(event, false));
+        EXPECT_EQ(handler.liveAllocations_.size(), 1u);
+    }
+    ASSERT_TRUE(handler.UpdateAllocation(event));
+    EXPECT_TRUE(handler.liveAllocations_.empty());
+    sqlite3_stmt* query = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(handler.dataFileDb_, "SELECT COUNT(*), Attr FROM memscope_dump", -1, &query, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(query), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(query, 0), 1);
+    EXPECT_NE(std::string(reinterpret_cast<const char*>(sqlite3_column_text(query, 1))).find("final_owner"),
+              std::string::npos);
+    sqlite3_finalize(query);
+}
+
+TEST_F(DataHandlerTest, live_csv_short_write_rolls_back_before_retry)
+{
+    char directory[] = "/tmp/msmemscope_short_write_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    CsvHandler handler(config, DataType::MEMORY_EVENT, 0);
+    handler.FflushFile();
+    const auto before = ReadHandlerFile(handler.file_);
+    struct rlimit saved;
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &saved), 0);
+    struct rlimit limited = saved;
+    limited.rlim_cur = before.size() + 16;
+    if (saved.rlim_max < limited.rlim_cur)
+    {
+        GTEST_SKIP() << "File size hard limit too small";
+    }
+    struct sigaction ignore
+    {
+    }, previous{};
+    ignore.sa_handler = SIG_IGN;
+    sigemptyset(&ignore.sa_mask);
+    ASSERT_EQ(sigaction(SIGXFSZ, &ignore, &previous), 0);
+    if (setrlimit(RLIMIT_FSIZE, &limited) != 0)
+    {
+        sigaction(SIGXFSZ, &previous, nullptr);
+        FAIL() << "Cannot inject file-size write failure";
+    }
+    auto event = LiveRow("short_write_retry");
+    const bool written = handler.WriteLiveAllocation(event);
+    const int restored = setrlimit(RLIMIT_FSIZE, &saved);
+    sigaction(SIGXFSZ, &previous, nullptr);
+    ASSERT_EQ(restored, 0);
+    EXPECT_TRUE(written);
+    EXPECT_FALSE(handler.pendingRecords_.empty());
+    EXPECT_EQ(ReadHandlerFile(handler.file_), before);
+    handler.FflushFile();
+    const auto output = ReadHandlerFile(handler.file_);
+    EXPECT_NE(output.find("short_write_retry"), std::string::npos);
+    EXPECT_EQ(output.find("short_write_retry"), output.rfind("short_write_retry"));
+}
+
+TEST_F(DataHandlerTest, db_busy_attribute_update_retries_after_state_is_finalized)
+{
+    char directory[] = "/tmp/msmemscope_db_busy_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    DbHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto event = LiveRow("busy_retry");
+    ASSERT_TRUE(handler.WriteLiveAllocation(event));
+    sqlite3* other = nullptr;
+    ASSERT_EQ(sqlite3_open(sqlite3_db_filename(handler.dataFileDb_, "main"), &other), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(other, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_busy_timeout(handler.dataFileDb_, 1);
+    event->attr = "\"{leak:true}\"";
+    EXPECT_TRUE(handler.UpdateAllocation(event));
+    EXPECT_FALSE(handler.allocationUpdates_.empty());
+    EXPECT_TRUE(handler.liveAllocations_.empty());
+    ASSERT_EQ(sqlite3_exec(other, "COMMIT", nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_close(other);
+    handler.FflushFile();
+    EXPECT_TRUE(handler.allocationUpdates_.empty());
+    sqlite3_stmt* query = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(handler.dataFileDb_, "SELECT Attr FROM memscope_dump", -1, &query, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(query), SQLITE_ROW);
+    EXPECT_NE(std::string(reinterpret_cast<const char*>(sqlite3_column_text(query, 0))).find("true"),
+              std::string::npos);
+    sqlite3_finalize(query);
+}
+
+TEST_F(DataHandlerTest, accepted_malloc_metadata_and_free_survive_transient_failure)
+{
+    char directory[] = "/tmp/msmemscope_queue_XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    Utility::FileCreateManager::GetInstance(directory).SetProjectDir(directory);
+    Config config{};
+    FillTestConfig(config);
+    CsvHandler handler(config, DataType::MEMORY_EVENT, 0);
+    auto prefix = LiveRow("durable_prefix");
+    ASSERT_TRUE(handler.Write(prefix));
+    FILE* original = handler.file_;
+    FILE* full = fopen("/dev/full", "w");
+    ASSERT_NE(full, nullptr);
+    handler.file_ = full;
+    auto event = LiveRow("queued_malloc");
+    EXPECT_TRUE(handler.WriteLiveAllocation(event));
+    event->attr = "\"{leak:true}\"";
+    EXPECT_TRUE(handler.UpdateAllocation(event));
+    auto free = std::make_shared<MemoryEvent>(*event);
+    free->eventType = EventBaseType::FREE;
+    free->name = "queued_free";
+    EXPECT_TRUE(handler.Write(free));
+    EXPECT_EQ(handler.pendingRecords_.size(), 2u);
+    fclose(full);
+    handler.file_ = original;
+    handler.FflushFile();
+    const auto output = ReadHandlerFile(handler.file_);
+    EXPECT_NE(output.find("durable_prefix"), std::string::npos);
+    EXPECT_NE(output.find("leak:true"), std::string::npos);
+    EXPECT_NE(output.find("queued_free"), std::string::npos);
+    EXPECT_EQ(output.find("queued_malloc"), output.rfind("queued_malloc"));
+    EXPECT_EQ(output.find('\0'), std::string::npos);
+    EXPECT_TRUE(handler.pendingRecords_.empty());
 }

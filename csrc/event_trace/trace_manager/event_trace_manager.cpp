@@ -20,10 +20,10 @@
 #include "bit_field.h"
 #include "client_parser.h"
 #include "cpython.h"
-#include "dump.h"
 #include "event_report.h"
 #include "json_manager.h"
 #include "memory_state_manager.h"
+#include "process.h"
 
 namespace MemScope
 {
@@ -304,13 +304,7 @@ bool EventTraceManager::ShouldCollectShadowEvents()
     return true;
 }
 
-void EventTraceManager::PromoteHistoricalStates()
-{
-    auto &dump = Dump::GetInstance();
-    auto dumpFunc = [&dump](MemoryState *state) { dump.DumpHistoricalState(state); };
-    // 委托给MemoryStateManager内部加锁处理，避免多线程竞态
-    MemoryStateManager::GetInstance().PromoteShadowStates(dumpFunc);
-}
+void EventTraceManager::PromoteHistoricalStates() { Process::GetInstance().PromoteHistoricalStates(); }
 
 void EventTraceManager::InitTraceStatus()
 {
@@ -323,6 +317,8 @@ void EventTraceManager::InitTraceStatus()
 
 void EventTraceManager::SetTraceStatus(const EventTraceStatus status)
 {
+    Utility::PyInterpRelease releaseGil;
+    std::lock_guard<std::recursive_mutex> transition(transitionMutex_);
     if (status == EventTraceStatus::IN_TRACING)
     {
         // 先执行历史转正（在status_切换之前，确保转正过程使用当前正确的MemoryState快照）
@@ -338,14 +334,19 @@ void EventTraceManager::SetTraceStatus(const EventTraceStatus status)
         std::cout << "[msmemscope] Error: Report trace status failed.\n";
     }
 
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    status_ = status;
-
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_ = status;
+    }
     HandleWithATenCollect();
     HandleWithTritonCollect();
     HandleWithDecompose();
     HandleWithCpuTensorCollect();
+    if (status == EventTraceStatus::NOT_IN_TRACING)
+    {
+        // Do not hold the tracing mutex while waiting for the dispatch lock.
+        Process::GetInstance().FlushLiveStates();
+    }
     return;
 }
 
@@ -423,6 +424,8 @@ void EventTraceManager::HandleWithCpuTensorCollect()
 
 void EventTraceManager::SetAclInitStatus(bool isInit)
 {
+    Utility::PyInterpRelease releaseGil;
+    std::lock_guard<std::recursive_mutex> transition(transitionMutex_);
     aclInit_ = isInit;
 
     HandleWithATenCollect();
@@ -455,7 +458,6 @@ bool EventTraceManager::IsDeviceReady() { return deviceReady_.load(); }
 void EventTraceManager::CleanUpEventTraceManager()
 {
     // 这里可以添加其他的CleanUp操作,最好把析构函数中的抽象出来,放到stop实现
-    Dump::GetInstance().WritePublicEventToFile();
-    Dump::GetInstance().FflushEventToFile();
+    Process::GetInstance().FlushEventFiles();
 }
 }  // namespace MemScope

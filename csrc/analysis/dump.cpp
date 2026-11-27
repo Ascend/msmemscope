@@ -17,6 +17,8 @@
 
 #include "dump.h"
 
+#include <algorithm>
+
 #include "bit_field.h"
 #include "constant.h"
 #include "event_dispatcher.h"
@@ -54,7 +56,7 @@ void Dump::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
         case EventBaseType::FREE:
             if (state)
             {
-                DumpMemoryState(state);
+                FinalizeState(state);
             }
             break;
         case EventBaseType::MSTX:
@@ -84,7 +86,7 @@ void Dump::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
         case EventBaseType::CLEAN_UP:
             if (state)
             {
-                DumpMemoryState(state);
+                FinalizeState(state);
             }
             break;
         case EventBaseType::SNAPSHOT:
@@ -108,16 +110,55 @@ void Dump::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
     }
 }
 
-void Dump::DumpMemoryState(MemoryState* state)
+bool Dump::DumpMemoryState(MemoryState* state, bool liveSnapshot)
 {
-    for (auto it = state->events.begin(); it != state->events.end(); it++)
+    // TRACE_STOP may flush a state before its lifetime ends. Only write events
+    // appended since the last flush, otherwise a later FREE/start cycle would
+    // duplicate the already emitted allocation records.
+    const size_t begin = std::min(state->dumpedEventCount, state->events.size());
+    if (begin > 0 && IsAllocEventType(state->events.front()->eventType))
     {
-        DumpMemoryEvent(*it, state);
+        // Refresh annotations on every STOP and at FREE/exit. The allocation
+        // record remains refreshable until its lifetime ends.
+        if (!DumpMemoryEvent(state->events.front(), state, liveSnapshot, true))
+        {
+            return false;
+        }
     }
+    for (size_t index = begin; index < state->events.size(); ++index)
+    {
+        if (!DumpMemoryEvent(state->events[index], state, liveSnapshot))
+        {
+            return false;
+        }
+        state->dumpedEventCount = index + 1;
+    }
+    return true;
 }
 
-void Dump::DumpMemoryEvent(std::shared_ptr<MemoryEvent>& event, MemoryState* state)
+void Dump::FlushLiveStates()
 {
+    RetryFinalStates();
+    if (!ShouldFlushLiveStates(GetConfig()))
+    {
+        return;
+    }
+    auto dumpFunc = [this](MemoryState* liveState) { DumpMemoryState(liveState, true); };
+    MemoryStateManager::GetInstance().DumpLiveStates(dumpFunc);
+}
+
+bool Dump::DumpMemoryEvent(std::shared_ptr<MemoryEvent>& event, MemoryState* state, bool liveSnapshot,
+                           bool updateAllocation)
+{
+    const std::string inputAttr = event->eventType == EventBaseType::ACCESS ? event->attr : std::string();
+    auto acknowledge = [&](bool written)
+    {
+        if (!written && event->eventType == EventBaseType::ACCESS)
+        {
+            event->attr = inputAttr;
+        }
+        return written;
+    };
     // 组装attr
     std::string attr;
     attr += "allocation_id:" + std::to_string(state->allocationId) + ",";
@@ -228,7 +269,27 @@ void Dump::DumpMemoryEvent(std::shared_ptr<MemoryEvent>& event, MemoryState* sta
     }
     event->attr = "\"{" + attr + "}\"";
 
-    WriteToFile(event);
+    if (updateAllocation)
+    {
+        auto it = handlerMap_.find(event->device);
+        if (it != handlerMap_.end() && !it->second->UpdateAllocation(event, !liveSnapshot))
+        {
+            LOG_ERROR("Failed to update allocation %llu", static_cast<unsigned long long>(state->allocationId));
+            return false;
+        }
+        return true;
+    }
+    if (liveSnapshot && ShouldDumpEvent(event->eventType, GetConfig()) && event->device != GD_INVALID_NUM)
+    {
+        auto it = handlerMap_.find(event->device);
+        if (it == handlerMap_.end())
+        {
+            it = handlerMap_.emplace(event->device, MakeDataHandler(GetConfig(), DataType::MEMORY_EVENT, event->device))
+                     .first;
+        }
+        return acknowledge(it->second->WriteLiveEvent(event));
+    }
+    return acknowledge(WriteToFile(event));
 }
 
 void Dump::DumpMstxEvent(std::shared_ptr<MstxEvent>& event) { WriteToFile(event); }
@@ -306,19 +367,24 @@ bool Dump::ShouldDumpEvent(EventBaseType type, const Config& config) const
     }
 }
 
-void Dump::WriteToFile(const std::shared_ptr<EventBase>& event)
+bool Dump::ShouldFlushLiveStates(const Config& config) const
+{
+    return BitPresent(config.analysisType, static_cast<size_t>(AnalysisType::DECOMPOSE_ANALYSIS));
+}
+
+bool Dump::WriteToFile(const std::shared_ptr<EventBase>& event)
 {
     // 动态读取当前配置（每个事件只取一次锁），保证落盘过滤与运行中修改的配置保持一致
     const Config& config = GetConfig();
     // 落盘前校验事件是否在用户配置的 dumpEventType 范围内
     if (!ShouldDumpEvent(event->eventType, config))
     {
-        return;
+        return true;
     }
     if (event->device == GD_INVALID_NUM)
     {
         sharedEventLists_.push_back(event);
-        return;
+        return true;
     }
     auto it = handlerMap_.find(event->device);
     if (it == handlerMap_.end())
@@ -330,11 +396,11 @@ void Dump::WriteToFile(const std::shared_ptr<EventBase>& event)
     {
         auto& lock = Utility::FileWriteManager::GetInstance().GetLock(event->device);
         std::lock_guard<std::mutex> lock_guard(lock);
-        handlerMap_[event->device]->Write(event);
+        return handlerMap_[event->device]->Write(event);
     }
     else
     {
-        handlerMap_[event->device]->Write(event);
+        return handlerMap_[event->device]->Write(event);
     }
 }
 
@@ -342,14 +408,28 @@ void Dump::WriteToFile(const std::shared_ptr<EventBase>& event)
 // 这里不涉及trace文件，只涉及memory_event,这里无需加锁
 void Dump::WritePublicEventToFile()
 {
-    for (auto& event : sharedEventLists_)
+    for (auto it = sharedEventLists_.begin(); it != sharedEventLists_.end();)
     {
+        auto& delivered = publicDelivered_[(*it)->id];
+        bool complete = !handlerMap_.empty();
         for (auto& handler : handlerMap_)
         {
-            handler.second->Write(event);
+            if (!delivered.count(handler.first))
+            {
+                if (handler.second->Write(*it))
+                    delivered.insert(handler.first);
+                else
+                    complete = false;
+            }
         }
+        if (complete)
+        {
+            publicDelivered_.erase((*it)->id);
+            it = sharedEventLists_.erase(it);
+        }
+        else
+            ++it;
     }
-    sharedEventLists_.clear();
 }
 
 void Dump::DumpSnapshotEvent(std::shared_ptr<SnapshotEvent>& snapshotEvent)
@@ -415,17 +495,43 @@ void Dump::DumpOOMMemRecordEvent(const std::shared_ptr<OOMMemRecordEvent>& event
     WriteToFile(event);
 }
 
-void Dump::FflushEventToFile() const
+void Dump::FflushEventToFile()
 {
-    // 刷新数据缓冲区数据,同步到落盘文件中,防止缺失
-    std::cout << "[msmemscope] Info: Fflush temporary cache events to file!" << std::endl;
-    for (auto& handler : handlerMap_)
+    // Recover handlers first, then hand over finalized snapshots and public
+    // events, then commit the newly accepted records in the same flush.
+    for (auto& handler : handlerMap_) handler.second->FflushFile();
+    RetryFinalStates();
+    WritePublicEventToFile();
+    for (auto& handler : handlerMap_) handler.second->FflushFile();
+}
+
+void Dump::FinalizeState(MemoryState* state)
+{
+    if (!DumpMemoryState(state, true) ||
+        (!state->events.empty() && IsAllocEventType(state->events.front()->eventType) &&
+         !DumpMemoryEvent(state->events.front(), state, false, true)))
     {
-        handler.second->FflushFile();
+        pendingFinalStates_[state->allocationId] = *state;
     }
 }
 
-void Dump::DumpHistoricalState(MemoryState* state) { DumpMemoryState(state); }
+void Dump::RetryFinalStates()
+{
+    for (auto it = pendingFinalStates_.begin(); it != pendingFinalStates_.end();)
+    {
+        auto& state = it->second;
+        if (DumpMemoryState(&state, true) &&
+            (state.events.empty() || !IsAllocEventType(state.events.front()->eventType) ||
+             DumpMemoryEvent(state.events.front(), &state, false, true)))
+        {
+            it = pendingFinalStates_.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
+void Dump::DumpHistoricalState(MemoryState* state) { FinalizeState(state); }
 
 Dump::~Dump()
 {

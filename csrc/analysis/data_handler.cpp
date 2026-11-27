@@ -17,6 +17,12 @@
 
 #include "data_handler.h"
 
+#include <limits.h>
+#include <stdio_ext.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <sstream>
 
 #include "file.h"
@@ -73,8 +79,17 @@ void CsvHandler::InitSetParm()
 
 bool CsvHandler::Init()
 {
-    return Utility::FileCreateManager::GetInstance(outputDir_)
-        .CreateCsvFile(&file_, devId_, prefix_, DUMP_DIR, csvHeader_);
+    const bool fresh = file_ == nullptr;
+    const bool ready = Utility::FileCreateManager::GetInstance(outputDir_)
+                           .CreateCsvFile(&file_, devId_, prefix_, DUMP_DIR, csvHeader_);
+    if (ready && fresh && dataType_ == DataType::MEMORY_EVENT)
+    {
+        // Own the header as well as records; stdio must hold no hidden prefix.
+        __fpurge(file_);
+        pendingRecords_.push_back({0, csvHeader_, "", false});
+        DrainRecords();
+    }
+    return ready;
 }
 
 bool CsvHandler::Write(const std::shared_ptr<DataBase>& data)
@@ -85,7 +100,7 @@ bool CsvHandler::Write(const std::shared_ptr<DataBase>& data)
         return false;
     }
 
-    if (!file_)
+    if (data->GetDataType() != DataType::MEMORY_EVENT && !file_)
     {
         LOG_ERROR("Create csv file failed.");
         return false;
@@ -118,35 +133,225 @@ bool CsvHandler::Write(const std::shared_ptr<DataBase>& data)
     return false;
 }
 
-bool CsvHandler::WriteDumpRecord(std::shared_ptr<EventBase>& event)
+std::string CsvHandler::SerializeDumpRecord(const std::shared_ptr<EventBase>& event) const
+{
+    auto type = EVENT_BASE_TYPE_MAP.find(event->eventType);
+    auto subType = EVENT_SUB_TYPE_MAP.find(event->eventSubType);
+    const std::string addr = (IsAllocEventType(event->eventType) || IsFreeEventType(event->eventType) ||
+                              event->eventType == EventBaseType::ACCESS)
+                                 ? Uint64ToHexString(event->addr)
+                                 : "N/A";
+    std::ostringstream row;
+    row.imbue(std::locale::classic());
+    row << event->id << ',' << (type == EVENT_BASE_TYPE_MAP.end() ? "N/A" : type->second) << ','
+        << (subType == EVENT_SUB_TYPE_MAP.end() ? "N/A" : subType->second) << ',' << event->name << ','
+        << event->timestamp << ',' << (event->pid == INVALID_PROCESSID ? "N/A" : std::to_string(event->pid)) << ','
+        << (event->tid == INVALID_THREADID ? "N/A" : std::to_string(event->tid)) << ',' << DevID2String(event->device)
+        << ',' << addr << ',' << event->attr << ',' << event->pyCallStack << ',' << event->cCallStack << '\n';
+    return row.str();
+}
+
+bool CsvHandler::DrainRecords()
+{
+    if (!file_) return false;
+    if (rollbackOffset_ >= 0)
+    {
+        struct stat sink;
+        if (fstat(fileno(file_), &sink) != 0) return false;
+        if (sink.st_dev == rollbackDevice_ && sink.st_ino == rollbackInode_ &&
+            ftruncate(fileno(file_), rollbackOffset_) != 0)
+            return false;
+        rollbackOffset_ = -1;
+    }
+    while (!pendingRecords_.empty())
+    {
+        struct stat sink;
+        if (fstat(fileno(file_), &sink) != 0) return false;
+        const auto offset = lseek(fileno(file_), 0, SEEK_END);
+        if (offset < 0) return false;
+        auto& record = pendingRecords_.front();
+        size_t done = 0;
+        while (done < record.bytes.size())
+        {
+            const auto written = write(fileno(file_), record.bytes.data() + done, record.bytes.size() - done);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0)
+            {
+                if (ftruncate(fileno(file_), offset) != 0)
+                {
+                    rollbackOffset_ = offset;
+                    rollbackDevice_ = sink.st_dev;
+                    rollbackInode_ = sink.st_ino;
+                    LOG_ERROR("CSV rollback failed; pending records retained.");
+                }
+                return false;
+            }
+            done += static_cast<size_t>(written);
+        }
+        if (record.track) liveAllocations_[record.id] = {offset, record.bytes.size(), record.attr};
+        pendingRecords_.pop_front();
+    }
+    return true;
+}
+
+bool CsvHandler::WriteDumpRecord(std::shared_ptr<EventBase>& event, bool trackAllocation)
 {
     std::lock_guard<std::mutex> lock(dumpFileMutex_);
-    std::string pid = event->pid == INVALID_PROCESSID ? "N/A" : std::to_string(event->pid);
-    std::string tid = event->tid == INVALID_THREADID ? "N/A" : std::to_string(event->tid);
-    auto typeIt = EVENT_BASE_TYPE_MAP.find(event->eventType);
-    const char* eventType = typeIt == EVENT_BASE_TYPE_MAP.end() ? "N/A" : typeIt->second.c_str();
-    auto subTypeIt = EVENT_SUB_TYPE_MAP.find(event->eventSubType);
-    const char* eventSubType = subTypeIt == EVENT_SUB_TYPE_MAP.end() ? "N/A" : subTypeIt->second.c_str();
-    std::string addr = (event->eventType == EventBaseType::MALLOC || event->eventType == EventBaseType::FREE ||
-                        event->eventType == EventBaseType::ACCESS)
-                           ? Uint64ToHexString(event->addr)
-                           : "N/A";
-    std::string devId = DevID2String(event->device);
-    if (event->eventType == EventBaseType::MSTX)
-    {
-        event->name = "\"" + event->name + "\"";
-    }
-    if (!Utility::Fprintf(file_, "%lu,%s,%s,%s,%lu,%s,%s,%s,%s,%s,%s,%s", event->id, eventType, eventSubType,
-                          event->name.c_str(), event->timestamp, pid.c_str(), tid.c_str(), devId.c_str(), addr.c_str(),
-                          event->attr.c_str(), event->pyCallStack.c_str(), event->cCallStack.c_str()))
-    {
-        return false;
-    }
+    if (!file_) return false;
+    auto record = std::make_shared<EventBase>(*event);
+    if (record->eventType == EventBaseType::MSTX) record->name = "\"" + record->name + "\"";
+    pendingRecords_.push_back({event->id, SerializeDumpRecord(record), event->attr, trackAllocation});
+    // true acknowledges ownership, including on a recoverable persistence error.
+    // The caller must not resubmit an accepted record.
+    if (!DrainRecords()) LOG_WARN("CSV records queued for retry.");
+    return true;
+}
 
-    if (!Utility::Fprintf(file_, "\n"))
+bool CsvHandler::WriteLiveAllocation(const std::shared_ptr<MemoryEvent>& event)
+{
+    std::shared_ptr<EventBase> base = event;
+    return WriteDumpRecord(base, true);
+}
+
+bool CsvHandler::WriteLiveEvent(const std::shared_ptr<MemoryEvent>& event)
+{
+    std::shared_ptr<EventBase> base = event;
+    return WriteDumpRecord(base, IsAllocEventType(event->eventType));
+}
+
+bool CsvHandler::UpdateAllocation(const std::shared_ptr<MemoryEvent>& event, bool finalized)
+{
+    std::lock_guard<std::mutex> lock(dumpFileMutex_);
+    for (auto& record : pendingRecords_)
+    {
+        if (record.track && record.id == event->id)
+        {
+            record.bytes = SerializeDumpRecord(event);
+            record.attr = event->attr;
+            if (finalized) record.track = false;
+            return true;
+        }
+    }
+    auto it = liveAllocations_.find(event->id);
+    if (it == liveAllocations_.end())
+    {
+        return true;
+    }
+    if (it->second.attr != event->attr)
+    {
+        allocationUpdates_[it->second.offset] = {it->second.length, SerializeDumpRecord(event)};
+        it->second.attr = event->attr;
+    }
+    if (finalized)
+    {
+        liveAllocations_.erase(it);
+    }
+    return true;
+}
+
+bool CsvHandler::ApplyAllocationUpdates()
+{
+    if (allocationUpdates_.empty())
+    {
+        return true;
+    }
+    if (fflush(file_) != 0)
     {
         return false;
     }
+    char path[PATH_MAX + 1];
+    const std::string descriptor = "/proc/self/fd/" + std::to_string(fileno(file_));
+    const auto length = readlink(descriptor.c_str(), path, PATH_MAX);
+    struct stat original;
+    if (length <= 0 || length >= PATH_MAX || fstat(fileno(file_), &original) != 0)
+    {
+        return false;
+    }
+    path[length] = '\0';
+    using File = std::unique_ptr<FILE, decltype(&fclose)>;
+    File input(fopen(path, "rb"), fclose);
+    if (!input)
+    {
+        return false;
+    }
+    std::string temporary = std::string(path) + ".XXXXXX";
+    std::vector<char> tempName(temporary.begin(), temporary.end());
+    tempName.push_back('\0');
+    const int fd = mkstemp(tempName.data());
+    if (fd < 0)
+    {
+        return false;
+    }
+    temporary = tempName.data();
+    File replacement(fdopen(fd, "a"), fclose);
+    if (!replacement)
+    {
+        close(fd);
+        std::remove(temporary.c_str());
+        return false;
+    }
+    auto discard = [&temporary]()
+    {
+        std::remove(temporary.c_str());
+        return false;
+    };
+    if (fchmod(fd, original.st_mode & 0777) != 0)
+    {
+        return discard();
+    }
+    // Copy by byte offsets: call stacks may contain quoted newlines, so CSV
+    // records cannot be reconstructed safely by splitting the file into lines.
+    auto copy = [&](off_t bytes)
+    {
+        char buffer[65536];
+        while (bytes > 0)
+        {
+            const auto count = static_cast<size_t>(std::min<off_t>(bytes, sizeof(buffer)));
+            if (fread(buffer, 1, count, input.get()) != count || fwrite(buffer, 1, count, replacement.get()) != count)
+            {
+                return false;
+            }
+            bytes -= count;
+        }
+        return true;
+    };
+    off_t position = 0;
+    off_t delta = 0;
+    std::map<off_t, off_t> shifts;
+    for (const auto& update : allocationUpdates_)
+    {
+        const auto& row = update.second.second;
+        if (update.first < position || !copy(update.first - position) ||
+            fseeko(input.get(), static_cast<off_t>(update.second.first), SEEK_CUR) != 0 ||
+            fwrite(row.data(), 1, row.size(), replacement.get()) != row.size())
+        {
+            return discard();
+        }
+        position = update.first + static_cast<off_t>(update.second.first);
+        delta += static_cast<off_t>(row.size()) - static_cast<off_t>(update.second.first);
+        shifts[update.first] = delta;
+    }
+    if (position > original.st_size || !copy(original.st_size - position) || fflush(replacement.get()) != 0 ||
+        rename(temporary.c_str(), path) != 0)
+    {
+        return discard();
+    }
+    fclose(file_);
+    file_ = replacement.release();
+    for (auto& allocation : liveAllocations_)
+    {
+        auto updated = allocationUpdates_.find(allocation.second.offset);
+        if (updated != allocationUpdates_.end())
+        {
+            allocation.second.length = updated->second.second.size();
+        }
+        auto it = shifts.lower_bound(allocation.second.offset);
+        if (it != shifts.begin())
+        {
+            allocation.second.offset += (--it)->second;
+        }
+    }
+    allocationUpdates_.clear();
     return true;
 }
 
@@ -165,8 +370,20 @@ bool CsvHandler::WriteTraceEvent(std::shared_ptr<TraceEvent>& event)
 
 void CsvHandler::FflushFile()
 {
+    std::unique_lock<std::mutex> dumpLock(dumpFileMutex_, std::defer_lock);
+    std::unique_lock<std::mutex> traceLock(traceFileMutex_, std::defer_lock);
+    std::lock(dumpLock, traceLock);
+    if (file_ == nullptr && !Init()) return;
     if (file_ != nullptr)
     {
+        if (!DrainRecords())
+        {
+            LOG_WARN("CSV records remain pending.");
+        }
+        else if (!ApplyAllocationUpdates())
+        {
+            LOG_ERROR("Failed to apply allocation attribute updates; original CSV retained.");
+        }
         fflush(file_);
     }
 }
@@ -289,7 +506,7 @@ bool DbHandler::Write(const std::shared_ptr<DataBase>& data)
     return false;
 }
 
-bool DbHandler::WriteDumpRecord(std::shared_ptr<EventBase>& event)
+bool DbHandler::WriteDumpRecord(std::shared_ptr<EventBase>& event, bool trackAllocation)
 {
     std::lock_guard<std::mutex> lock(dumpFileMutex_);
     auto typeIt = EVENT_BASE_TYPE_MAP.find(event->eventType);
@@ -332,7 +549,71 @@ bool DbHandler::WriteDumpRecord(std::shared_ptr<EventBase>& event)
         sqlite3_reset(insertEventStmt_);
         return false;
     }
+    if (trackAllocation)
+    {
+        liveAllocations_[event->id] = {sqlite3_last_insert_rowid(dataFileDb_), event->attr};
+    }
     sqlite3_reset(insertEventStmt_);
+    return true;
+}
+
+bool DbHandler::WriteLiveAllocation(const std::shared_ptr<MemoryEvent>& event)
+{
+    std::shared_ptr<EventBase> base = event;
+    return WriteDumpRecord(base, true);
+}
+
+bool DbHandler::UpdateAllocation(const std::shared_ptr<MemoryEvent>& event, bool finalized)
+{
+    std::lock_guard<std::mutex> lock(dumpFileMutex_);
+    auto it = liveAllocations_.find(event->id);
+    if (it == liveAllocations_.end())
+    {
+        return true;
+    }
+    if (it->second.second != event->attr)
+    {
+        allocationUpdates_[it->second.first] = FixJson(event->attr);
+        it->second.second = event->attr;
+    }
+    if (finalized)
+    {
+        liveAllocations_.erase(it);
+    }
+    if (!ApplyAllocationUpdates())
+    {
+        LOG_WARN("Allocation attribute update queued for retry.");
+    }
+    return true;
+}
+
+bool DbHandler::ApplyAllocationUpdates()
+{
+    if (allocationUpdates_.empty())
+    {
+        return true;
+    }
+    sqlite3_stmt* statement = nullptr;
+    const std::string sql = "UPDATE " + DUMP_RECORD_TABLE + " SET Attr=? WHERE rowid=?";
+    if (sqlite3_prepare_v2(dataFileDb_, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+    {
+        return false;
+    }
+    while (!allocationUpdates_.empty())
+    {
+        const auto& update = *allocationUpdates_.begin();
+        sqlite3_bind_text(statement, 1, update.second.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(statement, 2, update.first);
+        const int rc = sqlite3_step(statement);
+        sqlite3_reset(statement);
+        if (rc != SQLITE_DONE)
+        {
+            sqlite3_finalize(statement);
+            return false;
+        }
+        allocationUpdates_.erase(allocationUpdates_.begin());
+    }
+    sqlite3_finalize(statement);
     return true;
 }
 
@@ -367,6 +648,11 @@ bool DbHandler::WriteTraceEvent(std::shared_ptr<TraceEvent>& event, const std::s
 
 void DbHandler::FflushFile()
 {
+    std::lock_guard<std::mutex> lock(dumpFileMutex_);
+    if (!ApplyAllocationUpdates())
+    {
+        LOG_ERROR("Failed to apply allocation attribute updates; pending updates retained.");
+    }
     if (dataFileDb_ != nullptr)
     {
         sqlite3_exec(dataFileDb_, "PRAGMA wal_checkpoint(FULL);", nullptr, nullptr, nullptr);

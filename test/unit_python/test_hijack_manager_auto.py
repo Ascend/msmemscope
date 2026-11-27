@@ -93,6 +93,9 @@ _mod = _load_harness()
 _UTIL = sys.modules["msmemscope.hijacker.hijack_utility"]
 # 级别常量别名(与 C++ OwnerLevel 对齐)
 _DESC = sys.modules["msmemscope.describe"]
+_EXPECTED_TOTAL_TARGETS = 108  # vllm 6 + pytorch 18 + VERL 84 unique targets
+_EXPECTED_TOTAL_REGISTRATIONS = 112  # four FSDP train ranges share targets with address callbacks
+_EXPECTED_TOTAL_HANDLERS = _EXPECTED_TOTAL_REGISTRATIONS * 2
 
 
 def _real_mapping():
@@ -146,19 +149,22 @@ class TestEnableFullRegistration(TestAutoEnableBase):
         self.assertEqual(len(targets), 6)
 
     def test_ut2_multi_framework_all_registered(self):
-        """UT-2: 全量映射 → vllm 6 + fsdp1 6 + fsdp2 双表去重后 12 = 24 目标, 48 个 handler"""
+        """UT-2: 全量映射包含vllm、pytorch FSDP和VERL多版本adapter，每个目标成对注册。"""
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
-        self.assertEqual(len(self.manager._enabled_targets), 24)
-        self.assertEqual(len(self.manager.auto_registered_handlers), 48)
-        self.assertEqual(self.mock_hijacker.call_count, 48)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS)
+        self.assertEqual(len(self.manager._enabled_registrations), _EXPECTED_TOTAL_REGISTRATIONS)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS)
+        self.assertEqual(self.mock_hijacker.call_count, _EXPECTED_TOTAL_HANDLERS)
         targets = self._count_calls_by_target()
-        self.assertEqual(len(targets), 24)
+        self.assertEqual(len(targets), _EXPECTED_TOTAL_TARGETS)
         # 分框架抽查
         vllm_targets = {t for t in targets if t[0].startswith("vllm_ascend")}
         torch_targets = {t for t in targets if t[0].startswith("torch.")}
+        verl_targets = {t for t in targets if t[0].startswith("verl.")}
         self.assertEqual(len(vllm_targets), 6)
         self.assertEqual(len(torch_targets), 18)  # fsdp1 6 + fsdp2 并集 12
+        self.assertEqual(len(verl_targets), 84)
 
     def test_ut2b_multi_version_key_dedup(self):
         """UT-2b: fsdp2 双表(2.6-2.9 10 条 + 2.10+ 8 条, 共享 6 条稳定目标) → 并集去重后 12 条目标"""
@@ -215,8 +221,9 @@ class TestEnableRobustness(TestAutoEnableBase):
         self.addCleanup(unittest.mock.patch.stopall)
         with redirect_stdout(io.StringIO()) as buf:
             _mod.enable_decompose_hooks()
-        self.assertEqual(len(self.manager._enabled_targets), 23)  # 24 目标中 load_model 被跳过
-        self.assertEqual(len(self.manager.auto_registered_handlers), 46)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS - 1)
+        self.assertEqual(len(self.manager._enabled_registrations), _EXPECTED_TOTAL_REGISTRATIONS - 1)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS - 2)
         self.assertIn("load_model", buf.getvalue())
         self.assertIn("Warning", buf.getvalue())
         # 失败目标未入 _enabled_targets, 后续 enable 可重试
@@ -243,26 +250,28 @@ class TestEnableIdempotency(TestAutoEnableBase):
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
             first_count = self.mock_hijacker.call_count
-            self.assertEqual(first_count, 48)
+            self.assertEqual(first_count, _EXPECTED_TOTAL_HANDLERS)
             _mod.enable_decompose_hooks()
         self.assertEqual(self.mock_hijacker.call_count, first_count)  # 第二次无新增
-        self.assertEqual(len(self.manager.auto_registered_handlers), 48)
-        self.assertEqual(len(self.manager._enabled_targets), 24)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS)
+        self.assertEqual(len(self.manager._enabled_registrations), _EXPECTED_TOTAL_REGISTRATIONS)
 
     def test_ut10_disable_then_reenable_recovers(self):
         """UT-10: enable → disable → 再次 enable → 全量重新注册, 数量与首次一致"""
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
-            self.assertEqual(self.mock_hijacker.call_count, 48)
+            self.assertEqual(self.mock_hijacker.call_count, _EXPECTED_TOTAL_HANDLERS)
             _mod.disable_decompose_hooks()
-        self.assertEqual(self.mock_release.call_count, 48)
+        self.assertEqual(self.mock_release.call_count, _EXPECTED_TOTAL_HANDLERS)
         self.assertEqual(self.manager.auto_registered_handlers, [])
         self.assertEqual(self.manager._enabled_targets, set())
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
-        self.assertEqual(self.mock_hijacker.call_count, 96)
-        self.assertEqual(len(self.manager.auto_registered_handlers), 48)
-        self.assertEqual(len(self.manager._enabled_targets), 24)
+        self.assertEqual(self.mock_hijacker.call_count, _EXPECTED_TOTAL_HANDLERS * 2)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS)
+        self.assertEqual(len(self.manager._enabled_registrations), _EXPECTED_TOTAL_REGISTRATIONS)
 
 
 class TestManualInteraction(TestAutoEnableBase):
@@ -273,16 +282,16 @@ class TestManualInteraction(TestAutoEnableBase):
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
             self.manager.init_framework_hooks("vllm_ascend", "11.0", "worker", "snapshot")
-        self.assertEqual(len(self.manager.auto_registered_handlers), 48)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS)
         self.assertEqual(len(self.manager.registered_handlers), 12)  # snapshot 6 目标 × 2
         with redirect_stdout(io.StringIO()):
             _mod.disable_decompose_hooks()
-        self.assertEqual(self.mock_release.call_count, 48)  # 仅自动部分被 release
+        self.assertEqual(self.mock_release.call_count, _EXPECTED_TOTAL_HANDLERS)  # 仅自动部分被 release
         self.assertEqual(self.manager.auto_registered_handlers, [])
         self.assertEqual(len(self.manager.registered_handlers), 12)  # 手动 snapshot 保留
         with redirect_stdout(io.StringIO()):
             self.manager.cleanup_framework_hooks()
-        self.assertEqual(self.mock_release.call_count, 48 + 12)
+        self.assertEqual(self.mock_release.call_count, _EXPECTED_TOTAL_HANDLERS + 12)
         self.assertEqual(self.manager.registered_handlers, [])
 
     def test_ut7_manual_decompose_suppresses_auto(self):
@@ -305,8 +314,9 @@ class TestManualInteraction(TestAutoEnableBase):
         self.assertFalse(self.manager._manual_decompose_init_called)
         with redirect_stdout(io.StringIO()):
             _mod.enable_decompose_hooks()
-        self.assertEqual(len(self.manager._enabled_targets), 24)
-        self.assertEqual(len(self.manager.auto_registered_handlers), 48)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS)
+        self.assertEqual(len(self.manager._enabled_registrations), _EXPECTED_TOTAL_REGISTRATIONS)
+        self.assertEqual(len(self.manager.auto_registered_handlers), _EXPECTED_TOTAL_HANDLERS)
         self.assertEqual(len(self.manager.registered_handlers), 12)
 
 
@@ -362,8 +372,8 @@ class TestTorchIndependence(unittest.TestCase):
         finally:
             if saved is not None:
                 sys.modules["torch"] = saved
-        self.assertEqual(len(self.manager._enabled_targets), 24)
-        self.assertEqual(self.mock_hijacker.call_count, 48)
+        self.assertEqual(len(self.manager._enabled_targets), _EXPECTED_TOTAL_TARGETS)
+        self.assertEqual(self.mock_hijacker.call_count, _EXPECTED_TOTAL_HANDLERS)
 
 
 if __name__ == "__main__":

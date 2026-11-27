@@ -30,6 +30,8 @@
 extern "C"
 {
     PyGILState_STATE PyGILState_Ensure(void) __attribute__((weak));
+    PyThreadState* PyEval_SaveThread(void) __attribute__((weak));
+    void PyEval_RestoreThread(PyThreadState*) __attribute__((weak));
     PyFrameObject* PyEval_GetFrame(void) __attribute__((weak));
     PyCodeObject* PyFrame_GetCode(PyFrameObject*) __attribute__((weak));
     PyObject* PyObject_Str(PyObject*) __attribute__((weak));
@@ -103,6 +105,23 @@ bool IsPyVersionAtLeast39()
 {
     static Version ver = GetPyVersion();  // 非const: Version::operator<非const成员
     return !(ver < VER39);
+}
+
+PyInterpRelease::PyInterpRelease()
+{
+    if (IsPyInterpRepeInited() && PyGILState_Check != nullptr && PyGILState_Check() && PyEval_SaveThread != nullptr &&
+        PyEval_RestoreThread != nullptr)
+    {
+        state_ = PyEval_SaveThread();
+    }
+}
+
+PyInterpRelease::~PyInterpRelease()
+{
+    if (state_ != nullptr)
+    {
+        PyEval_RestoreThread(state_);
+    }
 }
 
 PyInterpGuard::PyInterpGuard() : gstate(PyGILState_Ensure()) {}
