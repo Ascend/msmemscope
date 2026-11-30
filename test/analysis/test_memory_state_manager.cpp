@@ -16,6 +16,9 @@
  */
 #include <gtest/gtest.h>
 #include <gtest/internal/gtest-port.h>
+
+#include <chrono>
+#include <future>
 #include <memory>
 #include <string>
 
@@ -30,8 +33,8 @@ using namespace MemScope;
 
 namespace
 {
-std::shared_ptr<MemoryEvent> CreateMalloc(PoolType poolType, uint64_t addr, int32_t device, uint64_t pid,
-                                          uint64_t id, uint64_t timestamp, uint64_t size = 1024)
+std::shared_ptr<MemoryEvent> CreateMalloc(PoolType poolType, uint64_t addr, int32_t device, uint64_t pid, uint64_t id,
+                                          uint64_t timestamp, uint64_t size = 1024)
 {
     auto event = std::make_shared<MemoryEvent>();
     event->eventType = EventBaseType::MALLOC;
@@ -46,8 +49,8 @@ std::shared_ptr<MemoryEvent> CreateMalloc(PoolType poolType, uint64_t addr, int3
     return event;
 }
 
-std::shared_ptr<MemoryEvent> CreateFree(PoolType poolType, uint64_t addr, int32_t device, uint64_t pid,
-                                        uint64_t id, uint64_t timestamp)
+std::shared_ptr<MemoryEvent> CreateFree(PoolType poolType, uint64_t addr, int32_t device, uint64_t pid, uint64_t id,
+                                        uint64_t timestamp)
 {
     auto event = std::make_shared<MemoryEvent>();
     event->eventType = EventBaseType::FREE;
@@ -167,10 +170,31 @@ TEST_F(MemoryStateManagerTest, free_event_device_missing_uses_fuzzy_match)
     MemoryState* state = MemoryStateManager::GetInstance().AddEvent(freeEvent);
     ASSERT_NE(state, nullptr);
     EXPECT_EQ(state->events[0]->eventType, EventBaseType::MALLOC);
-    EXPECT_EQ(freeEvent->device, 2);  // 已回填为分配时device
+    EXPECT_EQ(freeEvent->device, 2);                         // 已回填为分配时device
     EXPECT_EQ(freeEvent->size, static_cast<int64_t>(1024));  // HAL free缺size，从MALLOC回填
 
     MemoryStateManager::GetInstance().DeteleState(PoolType::HAL, MemoryStateKey{1, 2, 0x4000});
+}
+
+TEST_F(MemoryStateManagerTest, access_with_unknown_size_matches_containing_block)
+{
+    auto mallocEvent = CreateMalloc(PoolType::PTA_CACHING, 0x4000, 0, 1, 1, 1000, 0x1000);
+    ASSERT_NE(MemoryStateManager::GetInstance().AddEvent(mallocEvent), nullptr);
+
+    auto accessEvent = std::make_shared<MemoryEvent>();
+    accessEvent->eventType = EventBaseType::ACCESS;
+    accessEvent->poolType = PoolType::PTA_CACHING;
+    accessEvent->addr = 0x4800;
+    accessEvent->device = 0;
+    accessEvent->pid = 1;
+    accessEvent->id = 2;
+    accessEvent->timestamp = 2000;
+    accessEvent->size = 0;
+
+    MemoryState* state = MemoryStateManager::GetInstance().AddEvent(accessEvent);
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(state->events.front()->addr, 0x4000);
+    EXPECT_EQ(state->events.back()->eventType, EventBaseType::ACCESS);
 }
 
 TEST_F(MemoryStateManagerTest, query_live_blocks_filters_by_pool_device_pid)
@@ -346,17 +370,17 @@ std::shared_ptr<MemoryEvent> CreatePoolEvent(EventBaseType type, uint64_t addr, 
 {
     auto event = std::make_shared<MemoryEvent>();
     event->eventType = type;
-    event->eventSubType = poolType == PoolType::PTA_CACHING      ? EventSubType::PTA_CACHING
-                          : poolType == PoolType::PTA_WORKSPACE  ? EventSubType::PTA_WORKSPACE
-                          : poolType == PoolType::ATB            ? EventSubType::ATB
-                                                                 : EventSubType::MINDSPORE;
+    event->eventSubType = poolType == PoolType::PTA_CACHING     ? EventSubType::PTA_CACHING
+                          : poolType == PoolType::PTA_WORKSPACE ? EventSubType::PTA_WORKSPACE
+                          : poolType == PoolType::ATB           ? EventSubType::ATB
+                                                                : EventSubType::MINDSPORE;
     event->poolType = poolType;
     event->addr = addr;
     event->device = device;
     event->pid = 1;
     event->size = size;
-    event->used = used;   // 报告时已填（totalAllocated），统计累计不得改写
-    event->total = total; // 报告时已填（totalReserved），统计累计不得改写
+    event->used = used;    // 报告时已填（totalAllocated），统计累计不得改写
+    event->total = total;  // 报告时已填（totalReserved），统计累计不得改写
     return event;
 }
 
@@ -364,10 +388,7 @@ std::shared_ptr<MemoryEvent> CreatePoolEvent(EventBaseType type, uint64_t addr, 
 // 按值传参:左值/右值(CreateXxx临时对象)均接受——T&与T重载对左值实参重载决议歧义
 // (C++规则:subsequence比较排除lvalue transformation,identity与copy不可区分);
 // shared_ptr拷贝与原对象共享所有权,AddEvent回填字段原对象可见,与原引用版本等价
-void Handle(std::shared_ptr<MemoryEvent> event)
-{
-    MemoryStateManager::GetInstance().AddEvent(event);
-}
+void Handle(std::shared_ptr<MemoryEvent> event) { MemoryStateManager::GetInstance().AddEvent(event); }
 
 // HAL MALLOC 序列按设备累计：used = 本进程 HAL 维度活跃累计
 TEST_F(MemoryStateManagerTest, hal_malloc_accumulates_per_device)
@@ -439,13 +460,13 @@ TEST_F(MemoryStateManagerTest, shadow_events_are_skipped)
 TEST_F(MemoryStateManagerTest, pool_events_preserve_used_total_and_fill_process_used)
 {
     auto pool = CreatePoolEvent(EventBaseType::MALLOC, 0x2000, 0, 1024, 512, 2048, PoolType::PTA_CACHING);
-    pool->deviceUsed = 42;    // 报告层预置值，统计累计不得改写
+    pool->deviceUsed = 42;  // 报告层预置值，统计累计不得改写
     pool->processUsed = 300;  // 报告层预置值（dcmi_get_npu_proc_mem_info 查询缓存），统计累计不得改写
     Handle(pool);
-    EXPECT_EQ(pool->used, 512);  // 未动
-    EXPECT_EQ(pool->total, 2048);  // 未动
+    EXPECT_EQ(pool->used, 512);         // 未动
+    EXPECT_EQ(pool->total, 2048);       // 未动
     EXPECT_EQ(pool->processUsed, 300);  // 保持报告层预置值
-    EXPECT_EQ(pool->deviceUsed, 42);  // 报告层字段保持
+    EXPECT_EQ(pool->deviceUsed, 42);    // 报告层字段保持
 
     auto free = CreatePoolEvent(EventBaseType::FREE, 0x2000, 0, 1024, 0, 2048, PoolType::PTA_CACHING);
     free->processUsed = 300;
@@ -479,7 +500,8 @@ TEST_F(MemoryStateManagerTest, host_events_update_used_and_process_used)
     EXPECT_EQ(MemoryStateManager::GetInstance().halUsed_[0], 100);
 }
 
-// CPU tensor 数据内存（poolType=HOST、isPinned=false）：used=活跃CPU tensor累计、processUsed=进程VmRSS，与锁页 used 隔离
+// CPU tensor 数据内存（poolType=HOST、isPinned=false）：used=活跃CPU tensor累计、processUsed=进程VmRSS，与锁页 used
+// 隔离
 TEST_F(MemoryStateManagerTest, cpu_tensor_events_update_used_and_process_used)
 {
     auto t1 = CreateHostMalloc(0x1000, 100, false);
@@ -552,7 +574,7 @@ TEST_F(MemoryStateManagerTest, trace_start_baseline_includes_promoted_shadow_blo
     MemoryStateManager::GetInstance().AddEvent(pending);
 
     MemoryStateManager::GetInstance().ResetUsageBaseline();
-    EXPECT_EQ(MemoryStateManager::GetInstance().halUsed_[0], 100);  // 转正块计入（防失真）
+    EXPECT_EQ(MemoryStateManager::GetInstance().halUsed_[0], 100);      // 转正块计入（防失真）
     EXPECT_EQ(MemoryStateManager::GetInstance().halUsed_.count(1), 0);  // 未转正影子块排除
 }
 
@@ -568,6 +590,64 @@ TEST_F(MemoryStateManagerTest, trace_start_baseline_excludes_shadow_freed_blocks
 
     MemoryStateManager::GetInstance().ResetUsageBaseline();
     EXPECT_EQ(MemoryStateManager::GetInstance().halUsed_[0], 0);  // SHADOW_FREED 不计入
+}
+
+TEST_F(MemoryStateManagerTest, dump_live_states_only_visits_active_allocations)
+{
+    auto live = CreateMalloc(PoolType::PTA_CACHING, 0x1000, 0, 1, 1, 1000);
+    auto freed = CreateMalloc(PoolType::PTA_CACHING, 0x2000, 0, 1, 2, 1000);
+    auto shadow = CreateMalloc(PoolType::PTA_CACHING, 0x3000, 0, 1, 3, 1000);
+    shadow->isShadowEvent = true;
+    MemoryStateManager::GetInstance().AddEvent(live);
+    MemoryStateManager::GetInstance().AddEvent(freed);
+    MemoryStateManager::GetInstance().AddEvent(shadow);
+    auto free = CreateFree(PoolType::PTA_CACHING, 0x2000, 0, 1, 4, 2000);
+    MemoryStateManager::GetInstance().AddEvent(free);
+
+    std::vector<uint64_t> addresses;
+    MemoryStateManager::GetInstance().DumpLiveStates([&addresses](MemoryState* state)
+                                                     { addresses.push_back(state->events.front()->addr); });
+
+    ASSERT_EQ(addresses.size(), 1);
+    EXPECT_EQ(addresses[0], 0x1000);
+}
+
+TEST_F(MemoryStateManagerTest, dump_live_states_includes_promoted_shadow_and_excludes_ghost)
+{
+    auto promoted = CreateMalloc(PoolType::PTA_CACHING, 0x4000, 0, 1, 1, 1000);
+    promoted->isShadowEvent = true;
+    ASSERT_NE(MemoryStateManager::GetInstance().AddEvent(promoted), nullptr);
+    MemoryStateManager::GetInstance().PromoteShadowStates([](MemoryState*) {});
+
+    auto ghost = CreateFree(PoolType::PTA_CACHING, 0x5000, 0, 1, 2, 2000);
+    ASSERT_NE(MemoryStateManager::GetInstance().AddEvent(ghost), nullptr);
+
+    std::vector<uint64_t> addresses;
+    MemoryStateManager::GetInstance().DumpLiveStates([&addresses](MemoryState* state)
+                                                     { addresses.push_back(state->events.front()->addr); });
+    ASSERT_EQ(addresses.size(), 1u);
+    EXPECT_EQ(addresses[0], 0x4000);
+}
+
+TEST_F(MemoryStateManagerTest, dump_live_states_releases_lock_before_callback)
+{
+    auto live = CreateMalloc(PoolType::PTA_CACHING, 0x6000, 0, 1, 1, 1000);
+    ASSERT_NE(MemoryStateManager::GetInstance().AddEvent(live), nullptr);
+
+    std::future<MemoryState*> added;
+    MemoryStateManager::GetInstance().DumpLiveStates(
+        [&added](MemoryState*)
+        {
+            added = std::async(std::launch::async,
+                               []
+                               {
+                                   auto event = CreateMalloc(PoolType::PTA_CACHING, 0x7000, 0, 1, 2, 2000);
+                                   return MemoryStateManager::GetInstance().AddEvent(event);
+                               });
+        });
+
+    ASSERT_EQ(added.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_NE(added.get(), nullptr);
 }
 
 // 统计累计不改写报告层设置的 deviceUsed/processUsed（由采集层查询后写入缓存，池事件读取）

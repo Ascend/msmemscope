@@ -18,7 +18,11 @@
 #ifndef DATA_HANDLER_H
 #define DATA_HANDLER_H
 
+#include <sys/types.h>
+
 #include <cstdio>
+#include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,6 +50,12 @@ class DataHandler
     virtual bool Init() = 0;
     virtual bool Write(const std::shared_ptr<DataBase>& data) = 0;
     virtual void FflushFile() = 0;
+    virtual bool WriteLiveEvent(const std::shared_ptr<MemoryEvent>& event)
+    {
+        return IsAllocEventType(event->eventType) ? WriteLiveAllocation(event) : Write(event);
+    }
+    virtual bool WriteLiveAllocation(const std::shared_ptr<MemoryEvent>& event) { return Write(event); }
+    virtual bool UpdateAllocation(const std::shared_ptr<MemoryEvent>& event, bool finalized = true) { return false; }
 
    protected:
     explicit DataHandler(const Config& config);
@@ -65,12 +75,37 @@ class CsvHandler : public DataHandler
     ~CsvHandler() override;
     explicit CsvHandler(const Config& config, DataType dataType, int32_t devId);
     bool Init() override;
+    bool WriteLiveEvent(const std::shared_ptr<MemoryEvent>& event) override;
+    bool WriteLiveAllocation(const std::shared_ptr<MemoryEvent>& event) override;
     bool Write(const std::shared_ptr<DataBase>& data) override;
     void FflushFile() override;
+    bool UpdateAllocation(const std::shared_ptr<MemoryEvent>& event, bool finalized = true) override;
 
    private:
     void InitSetParm();
-    bool WriteDumpRecord(std::shared_ptr<EventBase>& event);
+    bool WriteDumpRecord(std::shared_ptr<EventBase>& event, bool trackAllocation = false);
+    std::string SerializeDumpRecord(const std::shared_ptr<EventBase>& event) const;
+    bool DrainRecords();
+    struct PendingRecord
+    {
+        uint64_t id;
+        std::string bytes;
+        std::string attr;
+        bool track;
+    };
+    std::list<PendingRecord> pendingRecords_;
+    off_t rollbackOffset_ = -1;
+    dev_t rollbackDevice_ = 0;
+    ino_t rollbackInode_ = 0;
+    bool ApplyAllocationUpdates();
+    struct AllocationRow
+    {
+        off_t offset;
+        size_t length;
+        std::string attr;
+    };
+    std::unordered_map<uint64_t, AllocationRow> liveAllocations_;
+    std::map<off_t, std::pair<size_t, std::string>> allocationUpdates_;
     bool WriteTraceEvent(std::shared_ptr<TraceEvent>& event);
     FILE* file_ = nullptr;
     std::string csvHeader_;
@@ -87,12 +122,17 @@ class DbHandler : public DataHandler
     explicit DbHandler(const Config& config, DataType dataType, int32_t devId);
     ~DbHandler() override;
     bool Init() override;
+    bool WriteLiveAllocation(const std::shared_ptr<MemoryEvent>& event) override;
     bool Write(const std::shared_ptr<DataBase>& data) override;
     void FflushFile() override;
+    bool UpdateAllocation(const std::shared_ptr<MemoryEvent>& event, bool finalized = true) override;
 
    private:
     void InitSetParm();
-    bool WriteDumpRecord(std::shared_ptr<EventBase>& event);
+    bool ApplyAllocationUpdates();
+    bool WriteDumpRecord(std::shared_ptr<EventBase>& event, bool trackAllocation = false);
+    std::unordered_map<uint64_t, std::pair<sqlite3_int64, std::string>> liveAllocations_;
+    std::map<sqlite3_int64, std::string> allocationUpdates_;
     bool WriteTraceEvent(std::shared_ptr<TraceEvent>& event, const std::string& tableName);
     sqlite3* dataFileDb_ = nullptr;
     sqlite3_stmt* insertEventStmt_ = nullptr;

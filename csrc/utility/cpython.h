@@ -201,6 +201,18 @@ class PythonSetObject : public PythonObject
     PythonSetObject& Add(const T& value, bool ignore = true);
 };
 
+class PyInterpRelease
+{
+   public:
+    PyInterpRelease();
+    ~PyInterpRelease();
+    PyInterpRelease(const PyInterpRelease&) = delete;
+    PyInterpRelease& operator=(const PyInterpRelease&) = delete;
+
+   private:
+    PyThreadState* state_ = nullptr;
+};
+
 class PyInterpGuard
 {
    public:

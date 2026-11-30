@@ -573,6 +573,23 @@ MemoryState* MemoryStateManager::FindStateInPool(const PoolType& poolType, const
 
     // 使用的地址空间位于某块已分配的内存内
     uint64_t addr = key.addr;
+    if (size == 0)
+    {
+        // ACCESS 的动态符号形状可能无法计算字节数。此时 size=0 仅表示
+        // “大小未知”，仍按地址包含关系归属内存块，不能回退成 ghost state。
+        for (auto& pair : statesMap)
+        {
+            if (key.pid != pair.first.pid || (key.device != GD_INVALID_NUM && pair.first.device != key.device))
+            {
+                continue;
+            }
+            if (addr >= pair.first.addr && addr < Utility::GetAddResult(pair.first.addr, pair.second.size))
+            {
+                return &(pair.second);
+            }
+        }
+        return nullptr;
+    }
     // addr和size在循环内不变，提前计算一次
     uint64_t addrLimit = Utility::GetAddResult(addr, size);
     for (auto& pair : statesMap)
@@ -730,6 +747,50 @@ void MemoryStateManager::PromoteShadowStates(const PromoteCallback& dumpFunc)
                 dumpFunc(&state);  // 落盘 [MALLOC, 合成FREE]
                 statesMap.erase(it);
             }
+        }
+    }
+}
+
+void MemoryStateManager::DumpLiveStates(const PromoteCallback& dumpFunc)
+{
+    struct Snapshot
+    {
+        PoolType pool;
+        MemoryStateKey key;
+        MemoryState state;
+    };
+    std::vector<Snapshot> snapshots;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        for (auto& pool : poolsMap_)
+        {
+            for (auto& entry : pool.second.statesMap)
+            {
+                auto& state = entry.second;
+                if (state.events.empty() || !IsAllocEventType(state.events.front()->eventType) ||
+                    IsFreeEventType(state.events.back()->eventType) ||
+                    state.shadowState == ShadowState::SHADOW_CREATED || state.shadowState == ShadowState::SHADOW_FREED)
+                {
+                    continue;
+                }
+                snapshots.push_back({pool.first, entry.first, state});
+            }
+        }
+    }
+    for (auto& snapshot : snapshots)
+    {
+        dumpFunc(&snapshot.state);
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto pool = poolsMap_.find(snapshot.pool);
+        if (pool == poolsMap_.end())
+        {
+            continue;
+        }
+        auto current = pool->second.statesMap.find(snapshot.key);
+        if (current != pool->second.statesMap.end() && current->second.allocationId == snapshot.state.allocationId)
+        {
+            current->second.dumpedEventCount =
+                std::max(current->second.dumpedEventCount, snapshot.state.dumpedEventCount);
         }
     }
 }

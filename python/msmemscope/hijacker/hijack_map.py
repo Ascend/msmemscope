@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from ..describe import COMPONENT, DETAIL_1, PROCESS, describe_label, undescribe_label
 from ..take_snapshot import take_snapshot
-from .taggers import VllmAscendTaggers
+from .taggers import VerlTaggers, VllmAscendTaggers
 
 DEFAULT_PRIORITY = 100
 
@@ -151,7 +151,6 @@ class MemScopeHooklet:
         return args, kwargs
 
     def posthook_func(self, ret, *args, **kwargs):
-        # 回调标记: 执行回调
         if self.callback is not None:
             self._run_callback(ret, args, kwargs)
             return ret
@@ -170,6 +169,271 @@ class MemScopeHooklet:
             self.callback(ret, *args, **kwargs)
         except Exception as exc:
             print(f"[msmemscope] Warning: 回调标记执行失败({self.identifier}), 错误: {exc}")
+
+    def registration_key(self) -> tuple:
+        """Return a stable key for deduplicating one hooklet, not just its target."""
+        mark = self.callback if self.callback is not None else tuple(self.owner)
+        return (self.module, self.class_name, self.method_name, self.priority, mark)
+
+
+def _verl_owner(role: str) -> list:
+    """Stage labels intentionally stop at role; persistent memory types use address taggers."""
+    return [("verl", COMPONENT), (role, PROCESS)]
+
+
+def _verl_legacy_targets(layout: str) -> list:
+    targets = []
+    layouts = {
+        "v1": ("verl.trainer.ppo.workers", "verl.trainer.ppo"),
+        "v2": ("verl.workers", "verl.workers"),
+    }
+    for worker_root, object_root in (layouts[layout],):
+        fsdp_worker = f"{worker_root}.fsdp_workers"
+        megatron_worker = f"{worker_root}.megatron_workers"
+
+        # Persistent state is classified only by the tensors actually owned by these objects.
+        targets.extend(
+            [
+                [
+                    fsdp_worker,
+                    "ActorRolloutRefWorker",
+                    "init_model",
+                    VerlTaggers.tag_legacy_actor_worker_init,
+                ],
+                [
+                    fsdp_worker,
+                    "CriticWorker",
+                    "init_model",
+                    VerlTaggers.tag_legacy_critic_worker_init,
+                ],
+                [
+                    f"{object_root}.actor.dp_actor",
+                    "DataParallelPPOActor",
+                    "__init__",
+                    VerlTaggers.tag_actor_init,
+                ],
+                [
+                    f"{object_root}.actor.dp_actor",
+                    "DataParallelPPOActor",
+                    "_optimizer_step",
+                    VerlTaggers.tag_actor_step,
+                ],
+                [
+                    f"{object_root}.critic.dp_critic",
+                    "DataParallelPPOCritic",
+                    "__init__",
+                    VerlTaggers.tag_critic_init,
+                ],
+                [
+                    f"{object_root}.critic.dp_critic",
+                    "DataParallelPPOCritic",
+                    "_optimizer_step",
+                    VerlTaggers.tag_critic_step,
+                ],
+                [
+                    f"{object_root}.actor.megatron_actor",
+                    "MegatronPPOActor",
+                    "__init__",
+                    VerlTaggers.tag_actor_init,
+                ],
+                [
+                    f"{object_root}.actor.megatron_actor",
+                    "MegatronPPOActor",
+                    "update_policy",
+                    VerlTaggers.tag_actor_step,
+                ],
+                [
+                    f"{object_root}.critic.megatron_critic",
+                    "MegatronPPOCritic",
+                    "__init__",
+                    VerlTaggers.tag_critic_init,
+                ],
+                [
+                    f"{object_root}.critic.megatron_critic",
+                    "MegatronPPOCritic",
+                    "update_critic",
+                    VerlTaggers.tag_critic_step,
+                ],
+                [
+                    fsdp_worker,
+                    "RewardModelWorker",
+                    "init_model",
+                    VerlTaggers.tag_fsdp_reward_init,
+                ],
+                [
+                    f"{object_root}.reward_model.megatron.reward_model",
+                    "MegatronRewardModel",
+                    "__init__",
+                    VerlTaggers.tag_megatron_reward_init,
+                ],
+                [
+                    f"{object_root}.reward_model.megatron.reward_model",
+                    "MegatronRewardModel",
+                    "load_params_to_cuda",
+                    VerlTaggers.tag_megatron_reward_load,
+                ],
+            ]
+        )
+
+        # Hook aliases imported into worker modules so offload reloads receive their new addresses.
+        for function in ("load_fsdp_param_and_grad", "load_fsdp_model_to_gpu"):
+            targets.append([fsdp_worker, "", function, VerlTaggers.tag_loaded_model])
+        targets.append([fsdp_worker, "", "load_fsdp_optimizer", VerlTaggers.tag_loaded_optimizer])
+        for function in ("load_megatron_param_and_grad", "load_megatron_model_to_gpu"):
+            targets.append([megatron_worker, "", function, VerlTaggers.tag_loaded_model])
+        targets.append(
+            [
+                megatron_worker,
+                "",
+                "load_megatron_optimizer",
+                VerlTaggers.tag_loaded_optimizer,
+            ]
+        )
+
+        stage_methods = (
+            ("ActorRolloutRefWorker", "generate_sequences", "rollout"),
+            ("ActorRolloutRefWorker", "compute_log_prob", "infer"),
+            ("ActorRolloutRefWorker", "compute_ref_log_prob", "infer"),
+            ("CriticWorker", "compute_values", "infer"),
+            ("RewardModelWorker", "compute_rm_score", "infer"),
+            ("ActorRolloutRefWorker", "update_actor", "train"),
+            ("CriticWorker", "update_critic", "train"),
+        )
+        for module in (fsdp_worker, megatron_worker):
+            for class_name, method, stage in stage_methods:
+                targets.append([module, class_name, method, _verl_owner(stage)])
+        # FSDP uses both a train range label for temporary allocations and a
+        # post-hook for exact persistent-state addresses. Hook registration is
+        # deduplicated by marker, so the two entries complement each other.
+        targets.extend(
+            [
+                [
+                    fsdp_worker,
+                    "ActorRolloutRefWorker",
+                    "update_actor",
+                    VerlTaggers.tag_legacy_actor_worker_update,
+                ],
+                [
+                    fsdp_worker,
+                    "CriticWorker",
+                    "update_critic",
+                    VerlTaggers.tag_legacy_critic_worker_update,
+                ],
+            ]
+        )
+    return targets
+
+
+def _verl_engine_targets() -> list:
+    targets = [
+        [
+            "verl.workers.engine_workers",
+            "ActorRolloutRefWorker",
+            "init_model",
+            VerlTaggers.tag_engine_actor_ref_init,
+        ],
+        [
+            "verl.workers.engine_workers",
+            "ActorRolloutRefWorker",
+            "compute_log_prob",
+            _verl_owner("infer"),
+        ],
+        [
+            "verl.workers.engine_workers",
+            "ActorRolloutRefWorker",
+            "compute_ref_log_prob",
+            _verl_owner("infer"),
+        ],
+        [
+            "verl.workers.engine_workers",
+            "ActorRolloutRefWorker",
+            "update_actor",
+            _verl_owner("train"),
+        ],
+        [
+            "verl.workers.engine_workers",
+            "TrainingWorker",
+            "reset",
+            VerlTaggers.tag_engine_training_reset,
+        ],
+        [
+            "verl.workers.engine.base",
+            "BaseEngineCtx",
+            "__enter__",
+            VerlTaggers.tag_engine_context_enter,
+        ],
+        [
+            "verl.workers.engine.fsdp.transformer_impl",
+            "FSDPEngine",
+            "to",
+            VerlTaggers.tag_engine_to,
+        ],
+        [
+            "verl.workers.rollout.hf_rollout",
+            "HFRollout",
+            "generate_sequences",
+            _verl_owner("rollout"),
+        ],
+        [
+            "verl.workers.rollout.naive.naive_rollout",
+            "NaiveRollout",
+            "generate_sequences",
+            _verl_owner("rollout"),
+        ],
+    ]
+    for method, stage in (
+        ("train_mini_batch", "train"),
+        ("train_batch", "train"),
+        ("infer_batch", "infer"),
+    ):
+        targets.append(
+            [
+                "verl.workers.engine_workers",
+                "TrainingWorker",
+                method,
+                _verl_owner(stage),
+            ]
+        )
+    optimizer_steps = (
+        ("verl.workers.engine.fsdp.transformer_impl", "FSDPEngine"),
+        ("verl.workers.engine.megatron.transformer_impl", "MegatronEngine"),
+        ("verl.workers.engine.automodel.transformer_impl", "AutomodelEngine"),
+        ("verl.workers.engine.torchtitan.transformer_impl", "TorchTitanEngine"),
+        ("verl.workers.engine.veomni.transformer_impl", "VeOmniEngine"),
+        ("verl.workers.engine.fsdp.fsdp_turbo_impl", "FSDPTurboEngineWithLMHead"),
+    )
+    for module, class_name in optimizer_steps:
+        targets.append(
+            [
+                module,
+                class_name,
+                "optimizer_step",
+                VerlTaggers.tag_engine_optimizer_step,
+            ]
+        )
+    return targets
+
+
+def _verl_decompose_targets(*layouts: str) -> list:
+    targets = []
+    for layout in layouts:
+        targets += _verl_engine_targets() if layout == "engine" else _verl_legacy_targets(layout)
+    unique = []
+    seen = set()
+    for entry in targets:
+        key = _hook_entry_key(entry)
+        if key not in seen:
+            seen.add(key)
+            unique.append(entry)
+    return unique
+
+
+def _hook_entry_key(entry: list) -> tuple:
+    """Deduplicate identical hooks while preserving range+callback on one target."""
+    mark = entry[3] if len(entry) > 3 else None
+    if isinstance(mark, list):
+        mark = tuple(mark)
+    return (*entry[:3], mark)
 
 
 class MemScopeHijackMap:
@@ -246,17 +510,51 @@ class MemScopeHijackMap:
                 }
             },
             "verl": {
-                "0.7.0": {
+                "0.1-0.1": {
+                    "worker": {
+                        "decompose": _verl_decompose_targets("v1"),
+                    }
+                },
+                "0.2-0.6": {
+                    "worker": {
+                        "decompose": _verl_decompose_targets("v2"),
+                    }
+                },
+                "0.7-0.7": {
+                    "worker": {
+                        "decompose": _verl_decompose_targets("v2", "engine"),
+                    },
                     "TaskRunner": {
                         "snapshot": [
-                            ["verl.trainer.main_ppo", "TaskRunner", "add_actor_rollout_worker"],
-                            ["verl.trainer.main_ppo", "TaskRunner", "add_critic_worker"],
-                            ["verl.trainer.main_ppo", "TaskRunner", "add_reward_model_worker"],
-                            ["verl.trainer.main_ppo", "TaskRunner", "add_ref_policy_worker"],
+                            [
+                                "verl.trainer.main_ppo",
+                                "TaskRunner",
+                                "add_actor_rollout_worker",
+                            ],
+                            [
+                                "verl.trainer.main_ppo",
+                                "TaskRunner",
+                                "add_critic_worker",
+                            ],
+                            [
+                                "verl.trainer.main_ppo",
+                                "TaskRunner",
+                                "add_reward_model_worker",
+                            ],
+                            [
+                                "verl.trainer.main_ppo",
+                                "TaskRunner",
+                                "add_ref_policy_worker",
+                            ],
                             ["verl.trainer.main_ppo", "TaskRunner", "run"],
                         ]
+                    },
+                },
+                "0.8-0.9": {
+                    "worker": {
+                        "decompose": _verl_decompose_targets("engine"),
                     }
-                }
+                },
             },
             "mindspeed_llm": {
                 "0.12.1": {
@@ -564,10 +862,10 @@ class MemScopeHijackMap:
         seen = set()
         for key in resolved_keys:
             for entry in version_map[key].get(component, {}).get(hook_type, []):
-                target = (entry[0], entry[1], entry[2])
-                if target in seen:
+                hook_key = _hook_entry_key(entry)
+                if hook_key in seen:
                     continue
-                seen.add(target)
+                seen.add(hook_key)
                 entries.append(entry)
         return entries
 

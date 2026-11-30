@@ -23,7 +23,9 @@
 #include <iostream>
 #include <memory>
 
+#include "dump.h"
 #include "log.h"
+#include "memory_state_manager.h"
 #include "path.h"
 #include "ustring.h"
 
@@ -78,6 +80,29 @@ bool Process::SendEvent(std::shared_ptr<EventBase> event)
     // （Dump、DecomposeAnalyzer、InefficientAnalyzer、LeakAnalyzer、HealthAnalyzer）
     EventRouter::Instance().Route(event);
     return true;
+}
+
+void Process::PromoteHistoricalStates()
+{
+    std::lock_guard<std::mutex> lock(processMutex_);
+    auto &dump = Dump::GetInstance();
+    MemoryStateManager::GetInstance().PromoteShadowStates([&dump](MemoryState *state)
+                                                          { dump.DumpHistoricalState(state); });
+}
+
+void Process::FlushLiveStates()
+{
+    // State annotations and Dump writers are protected by the same serial region
+    // as Route(), including events that passed the tracing gate before STOP.
+    std::lock_guard<std::mutex> lock(processMutex_);
+    Dump::GetInstance().FlushLiveStates();
+}
+
+void Process::FlushEventFiles()
+{
+    std::lock_guard<std::mutex> lock(processMutex_);
+    Dump::GetInstance().WritePublicEventToFile();
+    Dump::GetInstance().FflushEventToFile();
 }
 
 void Process::Launch(const std::vector<std::string> &execParams)

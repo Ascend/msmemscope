@@ -96,6 +96,12 @@ class MemoryState : public StateBase
     std::vector<uint64_t> apiId;
     uint64_t size = 0;
     uint64_t allocationId = 0;
+    // Number of events already written to the output. A live allocation is
+    // flushed at TRACE_STOP so post-hoc address labels are visible even when
+    // the owning framework process (for example a Ray worker) stays alive.
+    // A later FREE only writes the newly appended event instead of duplicating
+    // the MALLOC/ACCESS records from the previous trace window.
+    size_t dumpedEventCount = 0;
     ShadowState shadowState = ShadowState::NORMAL;
     OwnerLabelManager owner;
     std::string inefficientType;
@@ -191,6 +197,9 @@ class MemoryStateManager : StateManager
     // SHADOW_FREED → 通过dumpFunc回调落盘完整state后删除
     using PromoteCallback = std::function<void(MemoryState*)>;
     void PromoteShadowStates(const PromoteCallback& dumpFunc);
+    // The callback acknowledges successful writes by advancing the snapshot cursor.
+    // Only that acknowledged prefix is committed to the matching live allocation.
+    void DumpLiveStates(const PromoteCallback& dumpFunc);
 
     void SetLastStopTimestamp(uint64_t ts) { lastStopTimestamp_ = ts; }
     void ClearLastStopTimestamp() { lastStopTimestamp_ = 0; }

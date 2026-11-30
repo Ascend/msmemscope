@@ -24,11 +24,14 @@ taggers 单元测试: 框架维度组织的地址直标器(VllmAscendTaggers)
 
 import importlib.util
 import io
+import gc
 import os
 import sys
 import types
 import unittest
+import weakref
 from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "python", "msmemscope")
@@ -37,8 +40,11 @@ _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "pyt
 class FakeTensor:
     """模拟 torch.Tensor 的最小对象: 仅提供 data_ptr"""
 
-    def __init__(self, addr):
+    def __init__(self, addr, device="npu:0", grad=None, main_grad=None):
         self._addr = addr
+        self.device = device
+        self.grad = grad
+        self.main_grad = main_grad
 
     def data_ptr(self):
         return self._addr
@@ -104,6 +110,7 @@ def _load_taggers():
 
 _mod = _load_taggers()
 _T = _mod.VllmAscendTaggers
+_VT = _mod.VerlTaggers
 
 
 class TestTensorAddr(unittest.TestCase):
@@ -341,6 +348,151 @@ class TestFrameworkClassOrganization(unittest.TestCase):
         runner.model = FakeModule(params=[("weight", FakeTensor(0x1000))])
         _T.tag_model_weights("some_ret", runner)  # ret 被忽略, args[0]=runner 生效
         _mod._describer.describe_addr.assert_called_once_with(0x1000, _mod._VLLM_WEIGHTS)
+
+
+class TestVerlTaggers(unittest.TestCase):
+    """VERL persistent state roles, tensor classes, and reload behavior."""
+
+    def setUp(self):
+        _mod._describer.reset_mock()
+        _mod._VERL_ROLES._entries.clear()
+        _mod._TRAINING_STATE_CACHE._entries.clear()
+        _mod._VERL_WARNED.clear()
+
+    @staticmethod
+    def _labels(role, memory_type):
+        return [("verl", _mod.COMPONENT), (role, _mod.PROCESS), (memory_type, _mod.DETAIL_1)]
+
+    def test_actor_tags_weight_gradient_and_optimizer_state(self):
+        grad = FakeTensor(0x2100)
+        main_grad = FakeTensor(0x2200)
+        weight = FakeTensor(0x1100, grad=grad, main_grad=main_grad)
+        module = FakeModule(params=[("weight", weight)], buffers=[("cpu", FakeTensor(0x1200, device="cpu"))])
+        optimizer = SimpleNamespace(
+            state={weight: {"exp_avg": FakeTensor(0x3100), "step": FakeTensor(0x3200, device="cpu")}},
+            param_groups=[{"params": [weight]}],
+        )
+        _VT.tag_actor_init(None, SimpleNamespace(actor_module=module, actor_optimizer=optimizer))
+        calls = _mod._describer.describe_addr.call_args_list
+        for addr, label in (
+            (0x1100, self._labels("actor", "weight")),
+            (0x2100, self._labels("actor", "gradient")),
+            (0x2200, self._labels("actor", "gradient")),
+            (0x3100, self._labels("actor", "optimizer_state")),
+        ):
+            self.assertIn(unittest.mock.call(addr, label), calls)
+        self.assertNotIn(0x1200, [call.args[0] for call in calls])
+        self.assertNotIn(0x3200, [call.args[0] for call in calls])
+
+    def test_ref_dtensor_and_shared_address(self):
+        dtensor = SimpleNamespace(_local_tensor=FakeTensor(0x1100), grad=None, main_grad=None)
+        module = FakeModule(params=[("weight", dtensor)], buffers=[("alias", FakeTensor(0x1100))])
+        _VT.tag_actor_init(None, SimpleNamespace(actor_module=module, actor_optimizer=None))
+        _mod._describer.describe_addr.assert_called_once_with(0x1100, self._labels("ref", "weight"))
+
+    def test_wrapped_optimizer_state(self):
+        inner = SimpleNamespace(state={"p": {"exp_avg": FakeTensor(0x3100)}})
+        optimizer = SimpleNamespace(state={}, optimizer=inner, shard_fp32_from_float16_groups=[])
+        self.assertEqual([tensor.data_ptr() for tensor in _mod._iter_optimizer_state_tensors(optimizer)], [0x3100])
+        module = FakeModule()
+        _VT.tag_actor_step(None, SimpleNamespace(actor_module=module, actor_optimizer=optimizer))
+        _mod._describer.describe_addr.assert_called_once_with(
+            0x3100, self._labels("actor", "optimizer_state")
+        )
+
+    def test_reload_uses_new_address_and_unregistered_is_skipped(self):
+        weight = FakeTensor(0x1100)
+        module = FakeModule(params=[("weight", weight)])
+        _VT.tag_actor_init(None, SimpleNamespace(actor_module=module, actor_optimizer=object()))
+        _mod._describer.reset_mock()
+        weight._addr = 0x5100
+        _VT.tag_loaded_model(None, module)
+        _mod._describer.describe_addr.assert_called_once_with(0x5100, self._labels("actor", "weight"))
+        _mod._describer.reset_mock()
+        with redirect_stdout(io.StringIO()):
+            _VT.tag_loaded_model(None, FakeModule(params=[("weight", FakeTensor(0x6100))]))
+        _mod._describer.describe_addr.assert_not_called()
+
+    def test_engine_roles_require_reset_registration(self):
+        def engine(addr, forward_only=False):
+            return SimpleNamespace(
+                module=FakeModule(params=[("weight", FakeTensor(addr))]),
+                optimizer=None if forward_only else SimpleNamespace(state={}),
+                engine_config=SimpleNamespace(forward_only=forward_only),
+            )
+
+        actor, ref, critic = engine(0x1100), engine(0x1200, True), engine(0x1300)
+        _VT.tag_engine_optimizer_step(None, actor)
+        _mod._describer.describe_addr.assert_not_called()
+        _VT.tag_engine_training_reset(
+            None,
+            SimpleNamespace(
+                config=SimpleNamespace(
+                    model_type="language_model", optimizer_config=object(), engine_config=SimpleNamespace()
+                ),
+                engine=actor,
+            ),
+        )
+        _VT.tag_engine_training_reset(
+            None,
+            SimpleNamespace(
+                config=SimpleNamespace(model_type="value_model", engine_config=SimpleNamespace()), engine=critic
+            ),
+        )
+        _VT.tag_engine_training_reset(
+            None,
+            SimpleNamespace(
+                config=SimpleNamespace(
+                    model_type="language_model", optimizer_config=None, engine_config=SimpleNamespace(forward_only=True)
+                ),
+                engine=ref,
+            ),
+        )
+        calls = _mod._describer.describe_addr.call_args_list
+        for addr, role in ((0x1100, "actor"), (0x1200, "ref"), (0x1300, "critic")):
+            self.assertIn(unittest.mock.call(addr, self._labels(role, "weight")), calls)
+
+    def test_engine_to_and_offload(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        engine = SimpleNamespace(module=module, optimizer=None)
+        _mod._VERL_ROLES.register(module, "actor")
+        _VT.tag_engine_to(None, engine, "cpu", True, True, True)
+        _mod._describer.describe_addr.assert_not_called()
+        _VT.tag_engine_to(None, engine, "npu:0", True, True, True)
+        _mod._describer.describe_addr.assert_called_once_with(0x1100, self._labels("actor", "weight"))
+
+    def test_repeated_step_only_tags_new_addresses(self):
+        weight = FakeTensor(0x1100)
+        optimizer = SimpleNamespace(state={weight: {"exp_avg": FakeTensor(0x3100)}})
+        actor = SimpleNamespace(actor_module=FakeModule(params=[("weight", weight)]), actor_optimizer=optimizer)
+
+        _VT.tag_actor_step(None, actor)
+        self.assertEqual(_mod._describer.describe_addr.call_count, 2)
+        _VT.tag_actor_step(None, actor)
+        self.assertEqual(_mod._describer.describe_addr.call_count, 2)
+
+        weight.grad = FakeTensor(0x2100)
+        _VT.tag_actor_step(None, actor)
+        _mod._describer.describe_addr.assert_called_with(0x2100, self._labels("actor", "gradient"))
+        self.assertEqual(_mod._describer.describe_addr.call_count, 3)
+
+        weight.grad = FakeTensor(0x2100)
+        _VT.tag_actor_step(None, actor)
+        _mod._describer.describe_addr.assert_called_with(0x2100, self._labels("actor", "gradient"))
+        self.assertEqual(_mod._describer.describe_addr.call_count, 4)
+
+    def test_module_container_is_registered_by_weak_element_references(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        module_list = [module]
+        reference = weakref.ref(module)
+        _mod._VERL_ROLES.register(module_list, "actor")
+        self.assertEqual(_mod._VERL_ROLES.lookup(module_list), "actor")
+
+        del module_list
+        del module
+        gc.collect()
+        self.assertIsNone(reference())
+        self.assertEqual(_mod._VERL_ROLES._entries, {})
 
 
 if __name__ == "__main__":
