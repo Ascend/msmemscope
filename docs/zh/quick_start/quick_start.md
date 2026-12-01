@@ -21,7 +21,7 @@ msMemScope工具提供内存事件采集功能，基于采集事件开展内存�
       source <cann-path>/Ascend/cann/set_env.sh
       ```
 
-      注：其中`cann-path`为CANN的安装目录。
+      注：其中`cann-path`为CANN安装目录的上一级目录（例如CANN安装在`/usr/local/Ascend`时，`cann-path`取`/usr/local`），需保证`<cann-path>/Ascend/cann/set_env.sh`指向实际存在的脚本。
 
    2. 使用msMemScope工具采集内存数据时，执行以下命令配置环境变量：
 

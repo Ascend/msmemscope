@@ -72,7 +72,7 @@ python3 build.py test
 
 ```bash
 cd ~/msmemscope/artifacts
-chmod +x mindstudio-memscope_<version>_linux-<arch>.run
+chmod +x mindstudio-memscope_<version>_<arch>.run
 ```
 
 ##### 2.3.4.2 安装
@@ -80,7 +80,7 @@ chmod +x mindstudio-memscope_<version>_linux-<arch>.run
 将run包拷贝到运行环境中，执行以下命令安装。
 
 ```bash
-bash mindstudio-memscope_<version>_linux-<arch>.run --install --install-path=<path>
+bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
 ```
 
 注：其中`path`为安装目录。若未指定`--install-path`参数，工具将自动检测环境变量`ASCEND_TOOLKIT_HOME`或`ASCEND_HOME_PATH`：
@@ -111,9 +111,7 @@ source <path>/msmemscope/set_env.sh
 
 ```output
 Setting up msmemscope environment...
-bash: local: can only be used in a function
-✓ Added to PYTHONPATH (forced to front):<path>/msmemscope/python
-bash: local: can only be used in a function
+✓ Added to PYTHONPATH (forced to front): <path>/msmemscope/python
 ✓ Added to PATH (forced to front): <path>/msmemscope/bin
 msmemscope environment setup completed
 ```
@@ -172,13 +170,13 @@ msmemscope --help
 
 本章节介绍了run格式（.run）软件包相关参数说明，run格式软件包支持通过命令行参数进行一键安装，各个参数之间可以配合使用，用户根据安装需要选择对应参数。
 
-安装命令格式：`./mindstudio-memscope_<version>_linux-<arch>.run [options]`
+安装命令格式：`./mindstudio-memscope_<version>_<arch>.run [options]`
 
 详细参数请参见[表1](#cli-args-table)。
 
   > [!NOTE]
   >
-  > 如果通过./mindstudio-memscope_\<version>_linux-{arch}.run --help命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
+  > 如果通过./mindstudio-memscope_\<version>_{arch}.run --help命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
 
 **表 1** 参数说明
 
@@ -209,7 +207,7 @@ msmemscope --help
   </tr>
   <tr>
     <td>--install-path</td>
-    <td>指定安装路径（可选），需配合安装--install、升级--upgrade参数使用。若不指定，安装时工具将自动检测Ascend环境变量确定安装位置，升级时必须指定。</td>
+    <td>指定安装路径（可选），需配合安装--install、升级--upgrade、卸载--uninstall参数使用。若不指定，安装时工具将自动检测Ascend环境变量确定安装位置，升级和卸载时必须指定。</td>
   </tr>
 </tbody>
 </table>
