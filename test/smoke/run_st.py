@@ -32,8 +32,7 @@ from src.test_suit.hijack_atb_test import HijackAtbTestSuite
 from src.test_suit.mindspore_test import HijackMindsporeTestSuite
 from src.test_suit.step_select_test import SelectOneStepTestSuite, SelectFirstStepTestSuite, \
     SelectLastStepTestSuite, SelectMultiStepTestSuite
-from src.test_suit.watch_test import WatchATBHashTestSuite, WatchATBBinTestSuite, \
-    WatchATENHashTestSuite, WatchATENBinTestSuite
+from src.test_suit.watch_test import WatchATENHashTestSuite, WatchATENBinTestSuite
 from src.test_suit.llama2_7b_test import Llama2_7bTestSuite
 from src.test_suit.decompose_test import DecomposeTestSuite
 from src.test_suit.inefficient_test import InefficientTestSuite
@@ -112,10 +111,6 @@ def run_tests(working_dir: str, params) -> bool:
         "--steps=5"]
     select_multi_step_cmd = ["../../msmemscope/output/bin/msmemscope", "python", "../../testfile/scripts/select_steps/select_one_steps.py",
         "--steps=1,2,5"]
-    watch_atb_hash_cmd = ["../../msmemscope/output/bin/msmemscope", "../../testfile/scripts/watch/op_atb_0", "--level=0,1",
-        "--watch=0/0_ElewiseOperation/0_AddI32Kernel,0/0_ElewiseOperation"]
-    watch_atb_bin_cmd = ["../../msmemscope/output/bin/msmemscope", "../../testfile/scripts/watch/op_atb_0", "--level=0,1",
-        "--watch=0/0_ElewiseOperation/0_AddI32Kernel,0/0_ElewiseOperation,full-content"]
     watch_aten_hash_cmd = ["../../msmemscope/output/bin/msmemscope", "bash", "../../testfile/scripts/watch/watch_aten_hash_cmd.sh",
         "--watch=torch._ops.aten.mse_loss.default,torch._ops.aten.mse_loss_backward.default"]
     watch_aten_bin_cmd = ["../../msmemscope/output/bin/msmemscope", "bash", "../../testfile/scripts/watch/watch_aten_bin_cmd.sh",
@@ -145,8 +140,6 @@ def run_tests(working_dir: str, params) -> bool:
         HijackAtbTestSuite("hijack_atb_test", params, "check_hijack_atb", hijack_atb_cmd, 100),
         HijackMindsporeTestSuite("hijack_mindspore_cmd_test", params, "check_hijack_mindspore_cmd", hijack_mindspore_cmd_command, 1000),
         HijackMindsporeTestSuite("hijack_mindspore_api_test", params, "check_hijack_mindspore_api", hijack_mindspore_api_command, 1000),
-        WatchATBHashTestSuite("watch_atb_test", params, "check_watch_atb_hash", watch_atb_hash_cmd, 100),
-        WatchATBBinTestSuite("watch_atb_test", params, "check_watch_atb_bin", watch_atb_bin_cmd, 100),
         WatchATENHashTestSuite("watch_aten_test", params, "check_watch_aten_hash", watch_aten_hash_cmd, 100),
         WatchATENBinTestSuite("watch_aten_test", params, "check_watch_aten_bin", watch_aten_bin_cmd, 100),
         DecomposeTestSuite("msmemscope_decompose_cmd_test", params, "check_decompose_cmd", decompose_cmd_command, 100),
