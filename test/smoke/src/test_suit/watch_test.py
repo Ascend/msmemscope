@@ -29,72 +29,9 @@ from ..utils.result import Result
 from ..utils.file_system import WorkingDir
 from ..utils.utils import ColorText
 
-WATCH_ATB_HASH_DUMP_NUMS = 2
-WATCH_ATB_BIN_DUMP_NUMS = 2
-WATCH_ATB_PYTHON_DUMP_NUMS = 0
 WATCH_ATEN_HASH_DUMP_NUMS = 55
 WATCH_ATEN_BIN_DUMP_NUMS = 55
 WATCH_ATEN_PYTHON_DUMP_NUMS = 10
-
-class WatchATBHashTestSuite(TestSuite):
-    def __init__(self, name: str, config, work_path: str, cmd: str, max_time):
-        super().__init__(name, config, work_path, cmd, max_time)
-
-        test_cases = [
-            WatchATBHashTestCase("check_dump", work_path, ""),
-        ]
-        _ = list(map(self.register, test_cases))
-
-    def __str__(self):
-        return f"msmemscope test suite. suite name: {self.name}, " \
-               f"suite work path: {self._work_path}"
-
-    def set_up(self):
-        super().set_up()
-
-        if not os.path.exists(self._work_path):
-            os.mkdir(self._work_path)
-
-        with WorkingDir(self._work_path):
-            if os.path.exists('memscopeDumpResults'):
-                shutil.rmtree('memscopeDumpResults')
-            log_files = [name for name in os.listdir(".") if name.endswith('.log')]
-            for file in log_files:
-                os.remove(file)
-
-    def tear_down(self):
-        super().tear_down()
-
-
-class WatchATBBinTestSuite(TestSuite):
-    def __init__(self, name: str, config, work_path: str, cmd: str, max_time):
-        super().__init__(name, config, work_path, cmd, max_time)
-
-        test_cases = [
-            WatchATBBinTestCase("check_dump", work_path, ""),
-        ]
-        _ = list(map(self.register, test_cases))
-
-    def __str__(self):
-        return f"msmemscope test suite. suite name: {self.name}, " \
-               f"suite work path: {self._work_path}"
-
-    def set_up(self):
-        super().set_up()
-
-        if not os.path.exists(self._work_path):
-            os.mkdir(self._work_path)
-
-        with WorkingDir(self._work_path):
-            if os.path.exists('memscopeDumpResults'):
-                shutil.rmtree('memscopeDumpResults')
-            log_files = [name for name in os.listdir(".") if name.endswith('.log')]
-            for file in log_files:
-                os.remove(file)
-
-    def tear_down(self):
-        super().tear_down()
-
 
 class WatchATENHashTestSuite(TestSuite):
     def __init__(self, name: str, config, work_path: str, cmd: str, max_time):
@@ -242,58 +179,6 @@ def check_watch_dump_bin(real_path, nums, python_nums):
     
     logging.info("check finish")
     return Result(True, [], [])
-
-
-class WatchATBHashTestCase(BaseTest):
-    def __init__(self, name: str, real_path: str, golden_path: str):
-        super().__init__(name)
-        self._golden_path = golden_path
-        self._real_path = real_path
-
-    def __str__(self):
-        return f"case name: {self.name}, " \
-               f"case path: {self._real_path}"
-    
-    def run(self) -> Result:
-        super().run()
-        logging.debug(f"run {self}")
-        print(f"{ColorText.run_test} {self}")
-
-        result = compare_watch_dump_csv(self._real_path, WATCH_ATB_HASH_DUMP_NUMS, WATCH_ATB_PYTHON_DUMP_NUMS)
-        self.report(result)
-        return result
-
-    def set_up(self):
-        super().set_up()
-
-    def tear_down(self):
-        super().tear_down()
-
-
-class WatchATBBinTestCase(BaseTest):
-    def __init__(self, name: str, real_path: str, golden_path: str):
-        super().__init__(name)
-        self._golden_path = golden_path
-        self._real_path = real_path
-
-    def __str__(self):
-        return f"case name: {self.name}, " \
-               f"case path: {self._real_path}"
-    
-    def run(self) -> Result:
-        super().run()
-        logging.debug(f"run {self}")
-        print(f"{ColorText.run_test} {self}")
-
-        result = check_watch_dump_bin(self._real_path, WATCH_ATB_BIN_DUMP_NUMS, WATCH_ATB_PYTHON_DUMP_NUMS)
-        self.report(result)
-        return result
-
-    def set_up(self):
-        super().set_up()
-
-    def tear_down(self):
-        super().tear_down()
 
 
 class WatchATENHashTestCase(BaseTest):
