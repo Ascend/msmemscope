@@ -25,7 +25,7 @@ msMemScope工具的安装，请参见《[msMemScope工具安装指南](../instal
 - 如果需要关闭采集项，可使用`none`关键字。例如，关闭事件采集则设置`events="none"`；关闭分析功能则设置`analysis="none"`。
 - 使用Python接口方式自定义采集范围，支持设置多段采集范围。
 - `msmemscope.start()`开启采集后、`msmemscope.stop()`前，`msmemscope.config()`调用不生效，并打印warning提示；如需调整采集配置，请先执行`stop()`，调整后再重新`start()`。
-- **历史显存感知**：Python API模式下，`msmemscope.start()` 调用时会自动将调用前已分配且尚未释放的显存块（存量显存）一并记录到输出文件中。该机制可保证 start~stop 区间内的显存总量统计准确。历史显存块仅做数据记录（落盘），不参与泄漏分析、显存拆解、低效内存识别等分析流程。此机制对用户透明，无需额外配置。
+- **历史显存感知**：Python API模式下，`msmemscope.start()` 调用时会自动将调用前已分配且尚未释放的显存块（存量显存）一并记录到输出文件中。该机制可保证start~stop区间内的显存总量统计准确。历史显存块仅做数据记录（落盘），不参与泄漏分析、内存拆解、低效内存识别等分析流程。此机制对用户透明，无需额外配置。
 
 ### 使用示例
 
@@ -75,7 +75,7 @@ msMemScope工具的安装，请参见《[msMemScope工具安装指南](../instal
 
     > [!NOTE]
     >
-    > Python Trace采集功能将于MindStudio 26.0.0版本下线，您可通过Python接口采集方式，自定义设置events="traceback"，采集Python Trace事件，可参见[Python接口采集](#Python接口采集)。
+    > Python Trace采集功能将于MindStudio 26.0.0版本下线，可通过Python接口采集方式，自定义设置events="traceback"，采集Python Trace事件，可参见[Python接口采集](#Python接口采集)。
 
     1. 在msMemScope工具中，增加Python接口，用以开启和关闭Tracer功能，在start和stop之间的Python代码，会落盘Trace数据。代码示例如下：
 
@@ -223,7 +223,7 @@ msmemscope.stop()  # 退出采集
 |--analysis|可选|启用相关内存分析功能。默认值为leaks，使用`none`关键字可不启用任何分析功能；可多选，取值间以逗号（全角半角逗号均可）分隔，示例：--analysis=leaks,decompose。<br> - **leaks**：识别内存泄漏事件。<br> - **inefficient**：识别低效内存，支持识别ATB LLM和Ascend for PyTorch单算子场景的低效内存，低效内存识别可通过接口设置，具体操作可参见[API参考](../api_reference/api.md)。<br> - **decompose**：开启内存拆解功能。<br> - **oom[:K]**：开启OOM详细分析功能，K为可选值，表示采集Top-K条未释放内存记录，默认值为10，取值范围[1,1000]，超出范围或非法取值时报错。当OOM发生时，自动采集触发OOM的操作信息（func、req_size、ret）、按时间排序的最近K条未释放记录，以及按大小排序的最大K条未释放记录。开启此功能后会自动联动开启alloc和free事件采集，无需额外配置--events参数。具体使用方式可参见[OOM分析功能介绍](./memory_analysis.md#oom分析功能介绍)。<br> - **host-leaks**：启用Host堆内存泄漏检测，检测区间内申请且未释放的Host堆内存块按调用栈聚合输出泄漏概览报告；与leaks、decompose、inefficient、oom互斥，同一配置中不可同时启用。详细参数与使用方式可参见[Host堆内存泄漏检测功能介绍](./memory_analysis.md#host堆内存泄漏检测功能介绍)。<br> - **none**：不启用任何分析功能。当`none`与其他分析类型值同时出现时，以`none`为准（清空所有分析类型），同时输出warning提示。|
 |--format|可选|输出的文件格式。可选项有db和csv，根据需求选择一种格式，取值不可为空，默认值为csv，示例：--format=db。<br> 当输出文件为db格式时，可使用MindStudio Insight工具展示，请参见[MindStudio Insight内存调优](https://gitcode.com/Ascend/msinsight/blob/master/docs/zh/user_guide/memory_tuning/memscope_memory_tuning.md)。<br> - **db**：db格式文件。<br> - **csv**：csv格式文件。<br> 旧参数名--data-format仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--watch|可选|内存块监测。可选项有start、out{*id*}、end和full-content，可多选，其中end为必选，取值间以逗号（全角半角逗号均可）分隔。参数设置格式为：--watch=start:out{*id*},end,full-content，示例：--watch=op0:0,end,full-content。<br> - **start**：可选，字符串形式，表示一个算子，不同框架下格式不同。当需要设置out{*id*}时，start为必选。<br> - **out{*id*}**：可选，表示算子的output编号。当Tensor为一个列表时，可以指定需要落盘的Tensor，取值为Tensor在列表中的下标编号。<br> - **end**：必选，字符串形式，表示一个算子，不同框架下格式不同。<br> - **full-content**：可选，如果选择该值，表示落盘完整的Tensor数据，如果不选，则落盘Tensor对应的哈希值。|
-|--output-path|可选|指定输出文件落盘路径，路径最大输入长度为4096。默认的落盘目录为“memscopeDumpResults”。示例：--output-path=/home/projects/output。<br> 旧参数名--output仍兼容使用，但已废弃，使用时会有弃用告警提示。|
+|--output-path|可选|指定输出文件落盘路径，路径最大输入长度为4096字符。默认的落盘目录为“memscopeDumpResults”。示例：--output-path=/home/projects/output。<br> 旧参数名--output仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--log-level|可选|指定输出日志的级别，可选值有debug、info、warning、error，默认值为info。示例：--log-level=warning。<br> - **debug**：输出debug级别日志。<br> - **info**：输出info级别日志。<br> - **warning**：输出warning级别日志。<br> - **error**：输出error级别日志。<br> 旧取值warn仍兼容使用（等价于warning），但已废弃，使用时会有弃用告警提示。|
 |--compare|可选|开启Step间内存数据对比功能。仅当使用内存对比功能时，需要设置此参数。|
 |--timeout|可选|内存对比中路径构建和差异构建阶段的时间上限，单位秒，默认值为60，设置为0表示不限制。仅在compare功能开启时有效。|
@@ -234,11 +234,11 @@ msmemscope.stop()  # 退出采集
 > [!NOTE]
 >
 > - 当--events=launch，需要采集Aten算子下发与访问事件时，此时需要满足Ascend for PyTorch框架中的PyTorch版本大于或等于2.3.1，才可使用该功能。
-> - 算子执行与显存访问采集（`--events` 含 launch/access）覆盖 ATB、Ascend for PyTorch（Aten）以及 triton-ascend 路径；Triton 场景需安装 triton-ascend 并在 TorchNPU 环境下运行，落盘算子名以 `triton.` 为前缀。当前不覆盖 Inductor Fast Launch（`INDUCTOR_ASCEND_FAST_LAUNCH`）路径。用户用法与 Aten/ATB 一致，无需单独配置入口。
-> - Triton 路径启用条件：`level` 含 op，且 `--events` 含 **launch 或 access**（与 Aten「默认有 OP_LAUNCH」对齐）。仅 `alloc,free` 时不拦截 Triton launch。默认 `alloc,free,launch` 下会有 `OP_LAUNCH`；`--watch` 依赖 ACCESS 消息，建议 events 同时含 `access`。
-> - Triton 路径 ACCESS 补充：① INOUT（`tensor_kinds=2`）落盘为单条 **WRITE**（与 AtenManager 对 `is_write=True` 的既有判定一致）；INOUT 的 `is_output=True` 使该张量进入 `--watch` 集合；② 算子名来自 `packed_metadata["kernel_name"]`，受 CANN 限制可能截断为尾部 ≤49 字符；③ 事件顺序为 begin/ACCESS → Python launch 返回 → end（对齐 Aten；NPU launch 多为异步，end **不保证**设备侧完成）。
-> - 采集开销量级：Python 侧拦截为每次 launch 微秒～亚毫秒量级（与张量规模基本无关）；完整链路开销随 tracing 开关与 MSTX 落盘变化，文档不给出固定毫秒值。高频 launch 按次数累计。
-> - Triton launch 拦截通过仓库统一 `hijacker`（`NPULauncher.__call__` 的 PRE/POST hook）完成；若 enable 时 launcher 尚未导入，由 hijacker 的导入路径延迟生效，不改写 `builtins.__import__`。
+> - 算子执行与显存访问采集（`--events` 含launch/access）覆盖ATB、Ascend for PyTorch（Aten）以及 triton-ascend 路径；Triton 场景需安装 triton-ascend 并在 TorchNPU 环境下运行，落盘算子名以 `triton.` 为前缀。当前不覆盖 Inductor Fast Launch（`INDUCTOR_ASCEND_FAST_LAUNCH`）路径。用户用法与 Aten/ATB 一致，无需单独配置入口。
+> - Triton路径启用条件：`level` 含 op，且 `--events` 含 **launch 或 access**（与 Aten「默认有 OP_LAUNCH」对齐）。仅 `alloc,free` 时不拦截 Triton launch。默认 `alloc,free,launch` 下会有 `OP_LAUNCH`；`--watch` 依赖 ACCESS 消息，建议 events 同时含 `access`。
+> - Triton路径ACCESS补充：① INOUT（`tensor_kinds=2`）落盘为单条 **WRITE**（与 AtenManager 对 `is_write=True` 的既有判定一致）；INOUT 的 `is_output=True` 使该张量进入 `--watch` 集合；② 算子名来自 `packed_metadata["kernel_name"]`，受 CANN 限制可能截断为尾部 ≤49 字符；③ 事件顺序为 begin/ACCESS → Python launch 返回 → end（对齐 Aten；NPU launch 多为异步，end **不保证**设备侧完成）。
+> - 采集开销量级：Python侧拦截为每次launch微秒～亚毫秒量级（与张量规模基本无关）；完整链路开销随 tracing 开关与 MSTX 落盘变化，文档不给出固定毫秒值。高频 launch 按次数累计。
+> - Triton launch拦截通过仓库统一 `hijacker`（`NPULauncher.__call__` 的 PRE/POST hook）完成；若 enable 时 launcher 尚未导入，由 hijacker 的导入路径延迟生效，不改写 `builtins.__import__`。
 > - 当--analysis参数取值包含decompose时，memscope\_dump\_\{_timestamp_\}.csv文件中Attr参数中会包含显存类别和组件名称。
 > - 当--analysis参数取值包含decompose时，会开启内存拆解功能，当前支持对Ascend for PyTorch框架、MindSpore框架和ATB算子框架的内存池进行分类，但是暂不支持对MindSpore框架和ATB算子框架的内存池进行细分类。在Ascend for PyTorch框架下，可支持对aten、weight、gradient、optimizer\_state进行细分类，其中weight、gradient、optimizer\_state仅限于PyTorch的训练场景（即调用optimizer.step\(\)接口的场景），aten是aten算子中申请的内存，需要同时满足PyTorch版本大于或等于2.3.1，--level参数取值中包含op。
 > - 当--analysis参数取值包含oom时，会自动联动开启alloc和free事件采集（仅影响采集行为，不影响--events参数的落盘配置）。OOM数据仅采集OOM发生时刻前后未释放的记录，不影响正常的malloc/free热路径性能。
@@ -322,7 +322,7 @@ msMemScope工具可以结合mstx打点能力进行内存采集，同时msMemScop
 
     附加前控制端校验目标进程存在、uid一致（使用root用户执行attach命令时不受uid限制）、已装载`libascend_leaks.so`且控制监听线程就绪，任一不满足即报错且不发信号。
 
-2. 在会话中下发控制字，例如查询内存概览、查询Host堆泄漏中间概览、停止检测。
+2. 在会话中下发控制字，例如查询内存概览、查询Host堆内存泄漏中间概览、停止检测。
 
     ```text
     msmemscope> display memory summary

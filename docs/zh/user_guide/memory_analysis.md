@@ -208,7 +208,7 @@ Host堆内存泄漏检测参数如[**表 1** Host堆内存泄漏检测CLI参数�
 
 阈值与采样率在窗口开启时快照生效，窗口期内修改不生效（对当前窗口无影响，自下一窗口起生效）。
 
-Python接口方式通过`msmemscope.config(**kwargs)`下发相同配置，对应键如[**表 2** Host堆内存泄漏检测Python config键说明](#host堆内存泄漏检测python-config键说明)所示（值须为字符串）。
+Python接口方式通过`msmemscope.config(**kwargs)`下发相同配置，对应键如[**表 2** Host堆内存泄漏检测Python config键说明](#host堆内存泄漏检测python-config键说明)所示（除`analysis`可取列表或字符串外，其余取值须为字符串）。
 
 **表 2** Host堆内存泄漏检测Python config键说明<a id="host堆内存泄漏检测python-config键说明"></a>
 
@@ -277,7 +277,7 @@ Host堆内存泄漏检测的输出文件保存在`{output}/msmemscope_{*PID*}_{_
 ### 限制说明
 
 - 本功能定位于区间内未释放的Host堆内存检测，报告结论针对检测窗口，不能直接外推为进程整体泄漏。
-- 极高频分配（百万次/秒级）且长存活块数超大的场景下，块表安全阀（默认2000万条）触顶后申请转入溢出通道（无栈归因）；溢出账本也满时记账停止，窗口数据为截断点前的完整前缀，报告明示不可作为泄漏结论。此类场景建议显式设置块阈值或采样率。
+- 极高频分配（每秒百万次级）且长存活块数超大的场景下，块表安全阀（默认2000万条）触顶后申请转入溢出通道（无栈归因）；溢出账本也满时记账停止，窗口数据为截断点前的完整前缀，报告明示不可作为泄漏结论。此类场景建议显式设置块阈值或采样率。
 - 栈表容量（默认40万条）触顶时，死栈（已全部释放的调用栈）会被回收腾位，其历史计数折叠并入未知桶行；全活表场景下新调用栈归入未知桶。归因粒度退化但记账不中断，报告如实标注。
 - 键深K默认20帧：调用栈前20帧相同的申请归为同一“类”；K可在报告标注中查看，实际键深与运行库相关，不同库版本下K帧一致性的类语义可能不同。
 
@@ -343,7 +343,7 @@ Step间内存问题可通过输出文件查询定位，输出文件详解可参�
 
 ### 注意事项
 
- - 内存块监测功能仅支持Aten单算子和ATB算子，且可以通过--level指定op维度和kernel维度的内存块监测。
+ - 内存块监测功能仅支持ATen单算子和ATB算子，且可以通过--level指定op维度和kernel维度的内存块监测。
  - Ascend for PyTorch场景下，kernel算子的监测仅支持调用Python接口的方式，暂不支持watch命令行方式。调用Python接口的监测方式请参见[3](#3)。
  - 需控制内存监测算子的范围和内存块大小，避免由于设置过大，导致的dump数据耗时增加，以及磁盘空间占用过多的问题。
  - 内存块监测功能暂不支持场景：vLLM-Ascend，原因为vLLM-Ascend不支持设置`ASCEND_LAUNCH_BLOCKING=1`环境变量。
@@ -440,7 +440,7 @@ Step间内存问题可通过输出文件查询定位，输出文件详解可参�
 
 ### 功能说明
 
-msMemScope工具通过增加Python接口，支持用户自行对代码段做描述。
+msMemScope工具提供内存拆解功能，支持对CANN层和Ascend for PyTorch框架的内存使用情况按组件拆解，输出模型权重、激活值、梯度以及优化器等组件的内存占用；同时通过Python接口支持用户使用describe接口对Tensor、函数或代码段做描述，将对应的内存申请归属到用户指定的owner标签。
 
 ### 注意事项
 
@@ -449,7 +449,7 @@ msMemScope工具通过增加Python接口，支持用户自行对代码段做描�
 
     |场景|说明|
     |----|-----|
-    |训练|支持对Ascend for PyTorch（Python原生训练）和Pytorch fsdp、fsdp2的训练过程开启内存拆解，可对训练过程中的权重、梯度、优化器状态、激活值等内存申请进行拆解分析。|
+    |训练|支持对Ascend for PyTorch（Python原生训练）和PyTorch fsdp、fsdp2的训练过程开启内存拆解，可对训练过程中的权重、梯度、优化器状态、激活值等内存申请进行拆解分析。|
     |推理|支持为vLLM推理框架开启内存拆解功能，可对推理过程中的load_weight、profile_run、kv_cache和activate等环节的内存占用进行拆解分析。|
     |强化学习|支持VERL推理和训练阶段的内存拆解，可区分actor、ref、critic、rm和rollout，并结合分配语义与真实Tensor地址标记weight、gradient和optimizer_state（其中ref为reference policy，rm为reward model）。|
 
@@ -460,9 +460,9 @@ msMemScope工具通过增加Python接口，支持用户自行对代码段做描�
 |场景|框架|版本|拆解内容|
 |----|----|----|----|
 |训练|Ascend for PyTorch（Python原生训练）|不限制|权重、梯度、优化器状态等内存申请。|
-|训练|pytorch fsdp1|2.6+|FSDP分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
-|训练|pytorch fsdp2|2.6-2.9、2.10+|FSDP2分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
-|推理|vllm-ascend|11.0|推理过程中的load_weight、profile_run、kv_cache、activate等环节的内存占用。|
+|训练|PyTorch fsdp1|2.6+|FSDP分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
+|训练|PyTorch fsdp2|2.6-2.9、2.10+|FSDP2分布式训练的激活值、分片权重、all-gather缓冲、梯度等内存申请。|
+|推理|vLLM-Ascend|11.0|推理过程中的load_weight、profile_run、kv_cache、activate等环节的内存占用。|
 |强化学习|verl|v0.1-v0.9.1（按运行时结构适配）|legacy trainer/worker和engine worker中各角色的阶段内存，以及weight、gradient、optimizer_state。|
 
 > [!NOTE]
@@ -629,7 +629,7 @@ msmemscope.stop()
 
 在VERL场景中，Ray worker是由训练主进程派生的独立进程，启动Ray之前必须先加载Python API环境，使worker继承采集配置：
 
-```bash
+```shell
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
 source <msmemscope-install-path>/msmemscope/set_env.sh
 source msmemscope --load-api-env
@@ -640,9 +640,7 @@ msmemscope --events=alloc,free --analysis=decompose \
 source msmemscope --unload-api-env
 ```
 
-VERL适配器按已核对的版本结构登记：0.1 分支使用 `verl.trainer.ppo.*`，
-0.2～0.6 分支使用 legacy `verl.workers.*`，0.7 分支同时使用 legacy 和 engine，
-0.8～0.9 分支使用 engine。自动模式仍惰性注册，未导入的目标不会生效；
+VERL适配器按已核对的版本结构登记：0.1 分支使用 `verl.trainer.ppo.*`，0.2~0.6 分支使用 legacy `verl.workers.*`，0.7 分支同时使用 legacy 和 engine，0.8~0.9 分支使用 engine。自动模式仍惰性注册，未导入的目标不会生效。
 手工注册未知未来主版本时不会把它误认为已验证版本。
 开启parameter/optimizer offload时，工具会在Tensor重新上卡后按新地址重新标记。独立vLLM-Ascend
 server进程的weight和KV Cache仍由vLLM-Ascend拆解映射负责，VERL适配器不会遍历或改写这些地址标签。
@@ -679,8 +677,8 @@ engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底
     |训练|pytorch|2.6-2.9、2.10+|fsdp2|decompose|
     |训练|mindspeed_llm|0.12.1|training|snapshot|
     |强化学习|verl|v0.1-v0.6.1|worker|decompose|
-    |强化学习|verl|0.7.x|worker|decompose|
-    |强化学习|verl|0.7.0|TaskRunner|snapshot|
+    |强化学习|verl|v0.7.x|worker|decompose|
+    |强化学习|verl|v0.7.0|TaskRunner|snapshot|
     |强化学习|verl|v0.8-v0.9.1|worker|decompose|
 
     > VERL 的 engine 是 `worker` 组件内部的版本布局，不是另一个手动注册组件。
@@ -724,7 +722,7 @@ engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底
 
 NPU Sanitizer（`torch_npu.npu._sanitizer`）用于检测NPU多流程序中的同步错误（如数据竞争、未同步的跨流访问等）。对于经过 `torch.ops` 注册的ATen算子，Sanitizer通过`TorchDispatchMode`自动截获下发信息。但对于自定义算子或封装直调底层kernel的算子，自动截获机制无法生效。
 
-msMemScope联动NPU Sanitizer提供了**自定义算子打点**功能：开发者在自定义算子调用处通过MSTX接口上报一条格式化字符串，msMemScope将其转换为Sanitizer可识别的kernel launch事件，送入原生分析管线进行同步错误检测。
+msMemScope联动NPU Sanitizer提供了**自定义算子打点**功能：开发者在自定义算子调用处通过MSTX接口上报一条格式化字符串，msMemScope将其转换为Sanitizer可识别的Kernel Launch事件，送入原生分析管线进行同步错误检测。
 
 流程分为四步：
 
