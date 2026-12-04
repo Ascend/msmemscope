@@ -1,7 +1,7 @@
 <h1 align="center">MindStudio MemScope</h1>
 
 <div align="center">
-<p><b><span style="font-size:24px;">昇腾 AI 内存调试调优利器</span></b></p>
+<p><b><span style="font-size:24px;">昇腾AI内存调试调优利器</span></b></p>
 
  [![快速入门](https://badgen.net/badge/快速入门/QuickStart/blue)](./docs/zh/quick_start/quick_start.md)
  [![AI问答(DeepWiki)](https://badgen.net/badge/AI问答/DeepWiki/blue)](https://deepwiki.com/mindstudio-docs/master)
@@ -18,13 +18,13 @@
 
 <span style="font-size:14px;">
 
-🔹 **[2026.04.29]**：MindStudio MemScope 26.0.0版本上线！支持OOM场景采集显存快照。
+🔹 **[2026.04.29]**：MindStudio MemScope 26.0.0版本上线！支持OOM场景采集内存快照。
 
 🔹 **[2026.04.08]**：MindStudio MemScope 26.0.beta.1版本上线！显存占用一键拆解功能新增支持vLLM、MindSpeed场景。
 
 🔹 **[2026.02.01]**：MindStudio MemScope 26.0.0-alpha.1版本上线！支持Python API采集方式使用、支持Ascend for PyTorch框架下采集内存快照、支持识别显存页表属性并进行落盘、支持获取Driver新增的显存分配接口。
 
-🔹 **[2025.12.30]**：MindStudio MemScope 项目首次上线。
+🔹 **[2025.12.30]**：MindStudio MemScope项目首次上线。
 
 </span>
 
@@ -54,12 +54,12 @@ msMemScope 工具提供内存采集、内存分析两大功能。
       <td rowspan="2">
         msMemScope 工具提供内存事件的采集能力，允许自定义设置采集内存范围和采集项，为后续分析提供原始数据。
       </td>
-      <td>Python 接口方式采集</td>
-      <td>支持通过 Python 接口采集信息，提供自定义设置采集内存范围和采集项，采集内存事件和 Python Trace 事件能力，实现精准采集、高效分析。</td>
+      <td>Python接口方式采集</td>
+      <td>支持通过Python接口采集信息，提供自定义设置采集内存范围和采集项，采集内存事件和Python Trace事件能力，实现精准采集、高效分析。</td>
     </tr>
     <tr>
       <td>命令行方式采集</td>
-      <td>支持通过命令行方式采集信息，提供在非 Python 场景下采集内存事件与内存分析能力。</td>
+      <td>支持通过命令行方式采集信息，提供在非Python场景下采集内存事件与内存分析能力。</td>
     </tr>
     <!-- 内存分析 -->
     <tr>
@@ -74,15 +74,15 @@ msMemScope 工具提供内存采集、内存分析两大功能。
     </tr>
     <tr>
       <td>内存对比分析</td>
-      <td>当两个 Step 内存使用存在差异时，可能会导致内存使用过多，甚至出现 OOM（Out of Memory，内存溢出）的问题，则需要使用 msMemScope 工具的内存对比分析功能来定位并分析问题。</td>
+      <td>当两个Step内存使用存在差异时，可能会导致内存使用过多，甚至出现OOM（Out of Memory，内存溢出）的问题，则需要使用msMemScope工具的内存对比分析功能来定位并分析问题。</td>
     </tr>
     <tr>
       <td>内存块监测</td>
-      <td>在大模型场景中，当遇到内存踩踏定位困难时，msMemScope 工具支持通过 Python 接口和命令行两种方式，在算子执行前后对指定的内存块进行监测。根据内存块数据的变化，快速确定算子间内存踩踏的范围或具体位置。</td>
+      <td>在大模型场景中，当遇到内存踩踏定位困难时，msMemScope 工具支持通过Python接口和命令行两种方式，在算子执行前后对指定的内存块进行监测。根据内存块数据的变化，快速确定算子间内存踩踏的范围或具体位置。</td>
     </tr>
     <tr>
       <td>内存拆解</td>
-      <td>msMemScope 工具提供内存拆解功能，支持对 CANN 层和 Ascend for PyTorch 框架的内存使用情况进行拆解，输出模型权重、激活值、梯度，以及优化器等组件的内存占用情况。</td>
+      <td>msMemScope 工具提供内存拆解功能，支持对CANN层和Ascend for PyTorch框架的内存使用情况进行拆解，输出模型权重、激活值、梯度，以及优化器等组件的内存占用情况。</td>
     </tr>
     <tr>
       <td>低效内存识别</td>
@@ -93,13 +93,13 @@ msMemScope 工具提供内存采集、内存分析两大功能。
 
 ## 🚀 快速入门
 
-快速入门旨在帮助用户快速熟悉 msMemScope 工具，通过一个简单的PyTorch脚本介绍msMemScope工具的使用方法以及功能。详情请参见《[msMemScope 快速入门](./docs/zh/quick_start/quick_start.md)》。
+快速入门旨在帮助用户快速熟悉msMemScope工具，通过一个简单的PyTorch脚本介绍msMemScope工具的使用方法以及功能。详情请参见《[msMemScope 快速入门](./docs/zh/quick_start/quick_start.md)》。
 
 ## 📦 安装指南
 
 msMemScope 工具支持在线安装、离线安装和源码安装三种方式，可根据实际需求选择合适的安装方式，请参见《[msMemScope 安装指南](./docs/zh/install_guide/install_guide.md)》。
 
-msMemScope 工具当前支持 CANN、Ascend for PyTorch、MindSpore 以及 Aten 算子的内存采集，具体版本支持情况如下表所示。
+msMemScope 工具当前支持CANN、Ascend for PyTorch、MindSpore以及ATen算子的内存采集，具体版本支持情况如下表所示。
 
 | 产品 | 说明 |
 |------|------|
@@ -116,9 +116,9 @@ msMemScope 工具当前支持 CANN、Ascend for PyTorch、MindSpore 以及 Aten 
 
 通过典型问题场景帮助用户理解并掌握工具使用，请参见《[msMemScope 典型案例](./docs/zh/best_practices/msmemscope_basic_cases.md)》。
 
-## 📚 API 参考
+## 📚 API参考
 
-msMemScope 工具提供 API 接口，便于快速分析内存情况，请参见《[API 参考](./docs/zh/api_reference/api.md)》。
+msMemScope工具提供API接口，便于快速分析内存情况，请参见《[API 参考](./docs/zh/api_reference/api.md)》。
 
 ## 🛠️ 贡献指南
 
@@ -128,8 +128,8 @@ msMemScope 工具提供 API 接口，便于快速分析内存情况，请参见�
 
 为提升文档查阅效率，我们提供多种高效检索方式：
 
-- **[精确搜索（ReadTheDocs）](https://mindstudio-operator-tools-docs.readthedocs.io/zh-cn/latest/)**：全量文档毫秒级结构化检索，精准触达底层配置与 API 细节
-- **[AI 智能问答（DeepWiki）](https://deepwiki.com/mindstudio-docs/master)**：基于上下文的 AI 研发助手，自然语言提问，秒级获取答复
+- **[精确搜索（ReadTheDocs）](https://mindstudio-operator-tools-docs.readthedocs.io/zh-cn/latest/)**：全量文档毫秒级结构化检索，精准触达底层配置与API细节
+- **[AI智能问答（DeepWiki）](https://deepwiki.com/mindstudio-docs/master)**：基于上下文的AI研发助手，自然语言提问，秒级获取答复
 
 ## ⚖️ 相关说明
 
