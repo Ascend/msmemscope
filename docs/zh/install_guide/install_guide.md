@@ -38,7 +38,7 @@
 进入 `ctr_in.py` 打开的交互式容器 Shell 后，执行如下命令克隆本仓库：
 
 ```bash
-cd <path>/memscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
+cd <path>   # path为代码仓项目所在路径
 git clone https://gitcode.com/Ascend/msmemscope.git -b 26.3.0
 ```
 
@@ -47,7 +47,7 @@ git clone https://gitcode.com/Ascend/msmemscope.git -b 26.3.0
 保持在 `ctr_in.py` 打开的同一个交互式容器 Shell 中，在仓库根目录执行以下命令，自动完成依赖下载与构建：
 
 ```bash
-cd <path>/memscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
+cd <path>/msmemscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
 python3 build.py
 ```
 
@@ -58,7 +58,7 @@ python3 build.py
 此步骤非安装必需。如需验证代码基本功能，可执行单元测试：
 
 ```bash
-cd ~/msmemscope
+cd <path>/msmemscope
 python3 build.py test
 ```
 
@@ -71,7 +71,7 @@ python3 build.py test
 安装软件包前需给run包添加可执行权限。进入run包保存路径，执行如下命令，增加可执行权限。
 
 ```bash
-cd ~/msmemscope/artifacts
+cd <path>/msmemscope/artifacts
 chmod +x mindstudio-memscope_<version>_<arch>.run
 ```
 
@@ -83,7 +83,7 @@ chmod +x mindstudio-memscope_<version>_<arch>.run
 bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
 ```
 
-注：其中`path`为安装目录。若未指定`--install-path`参数，工具将自动检测环境变量`ASCEND_TOOLKIT_HOME`或`ASCEND_HOME_PATH`：
+注：其中`path`为安装目录，该目录必须已存在（可先执行`mkdir -p <path>`），否则会提示`Install directory does not exist`并退出。若未指定`--install-path`参数，工具将自动检测环境变量`ASCEND_TOOLKIT_HOME`或`ASCEND_HOME_PATH`：
 
 - 若存在上述任一环境变量，将提示用户确认是否安装至`$ASCEND_TOOLKIT_HOME/tools`（优先）或`$ASCEND_HOME_PATH/tools`目录。若该目录下已存在msmemscope子目录，将自动启用升级模式。
 - 若不存在上述环境变量，或用户选择不安装至推荐路径，则默认安装至当前目录。
@@ -176,7 +176,7 @@ msmemscope --help
 
   > [!NOTE]
   >
-  > 如果通过./mindstudio-memscope_\<version>_{arch}.run --help命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
+  > 如果通过`./mindstudio-memscope_\<version>_<arch>.run --help`命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
 
 **表 1** 参数说明
 
