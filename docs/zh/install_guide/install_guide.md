@@ -38,7 +38,7 @@
 进入 `ctr_in.py` 打开的交互式容器Shell后，执行如下命令克隆本仓库：
 
 ```bash
-cd <path>/memscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
+cd <path>   # path为代码仓项目所在路径
 git clone https://gitcode.com/Ascend/msmemscope.git
 ```
 
@@ -47,7 +47,7 @@ git clone https://gitcode.com/Ascend/msmemscope.git
 保持在 `ctr_in.py` 打开的同一个交互式容器Shell中，在仓库根目录执行以下命令，自动完成依赖下载与构建：
 
 ```bash
-cd <path>/memscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
+cd <path>/msmemscope   # 进入到memscope代码仓目录，path为代码仓项目所在路径
 python3 build.py
 ```
 
@@ -58,7 +58,7 @@ python3 build.py
 此步骤非安装必需。如需验证代码基本功能，可执行单元测试：
 
 ```bash
-cd ~/msmemscope
+cd <path>/msmemscope
 python3 build.py test
 ```
 
@@ -71,8 +71,8 @@ python3 build.py test
 安装软件包前需给run包添加可执行权限。进入run包保存路径，执行如下命令，增加可执行权限。
 
 ```bash
-cd ~/msmemscope/artifacts
-chmod +x mindstudio-memscope_<version>_linux-<arch>.run
+cd <path>/msmemscope/artifacts
+chmod +x mindstudio-memscope_<version>_<arch>.run
 ```
 
 ##### 2.3.4.2 安装
@@ -80,10 +80,10 @@ chmod +x mindstudio-memscope_<version>_linux-<arch>.run
 将run包拷贝到运行环境中，执行以下命令安装。
 
 ```bash
-bash mindstudio-memscope_<version>_linux-<arch>.run --install --install-path=<path>
+bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
 ```
 
-注：其中`path`为安装目录。若未指定`--install-path`参数，工具将自动检测环境变量`ASCEND_TOOLKIT_HOME`或`ASCEND_HOME_PATH`：
+注：其中`path`为安装目录，该目录必须已存在（可先执行`mkdir -p <path>`），否则会提示`Install directory does not exist`并退出。若未指定`--install-path`参数，工具将自动检测环境变量`ASCEND_TOOLKIT_HOME`或`ASCEND_HOME_PATH`：
 
 - 若存在上述任一环境变量，将提示用户确认是否安装至`$ASCEND_TOOLKIT_HOME/tools`（优先）或`$ASCEND_HOME_PATH/tools`目录。若该目录下已存在msmemscope子目录，将自动启用升级模式。
 - 若不存在上述环境变量，或用户选择不安装至推荐路径，则默认安装至当前目录。
@@ -111,9 +111,7 @@ source <path>/msmemscope/set_env.sh
 
 ```output
 Setting up msmemscope environment...
-bash: local: can only be used in a function
 ✓ Added to PYTHONPATH (forced to front):<path>/msmemscope/python
-bash: local: can only be used in a function
 ✓ Added to PATH (forced to front): <path>/msmemscope/bin
 msmemscope environment setup completed
 ```
@@ -139,7 +137,7 @@ msmemscope --help
 1. 下载脚本。
 
    ```bash
-   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.2.0/ms_install.py
+   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.3.0/ms_install.py
    ```
 
    > [!NOTE]
@@ -164,7 +162,7 @@ msmemscope --help
 ## 5. 升级
 
 升级即“先卸后装”。直接执行安装命令，工具将自动卸载旧版本，并引导您完成覆盖安装。<br>
-可通过`msmemscope --version`命令查看当前环境的版本信息，再选择需要升级的版本。升级版本时需要关注版本配套关系，请参见《[版本说明](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/26.2.0/release_notes.md)》。
+可通过`msmemscope --version`命令查看当前环境的版本信息，再选择需要升级的版本。升级版本时需要关注版本配套关系，请参见《[版本说明](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/26.3.0/release_notes.md)》。
 
 ## 6. 附录
 
@@ -172,13 +170,13 @@ msmemscope --help
 
 本章节介绍了run格式（.run）软件包相关参数，run格式软件包支持通过命令行参数进行一键安装，各个参数之间可以配合使用，用户根据安装需要选择对应参数。
 
-安装命令格式：`./mindstudio-memscope_<version>_linux-<arch>.run [options]`
+安装命令格式：`./mindstudio-memscope_<version>_<arch>.run [options]`
 
 详细参数请参见[表1](#cli-args-table)。
 
   > [!NOTE]
   >
-  > 如果通过`./mindstudio-memscope_\<version>_linux-<arch>.run --help`命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
+  > 如果通过`./mindstudio-memscope_\<version>_<arch>.run --help`命令查询出的参数没有在如下表格中解释，则说明该参数为预留参数或适用于其他产品类型，用户无需关注。
 
 **表 1** 参数说明
 
