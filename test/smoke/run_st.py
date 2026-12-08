@@ -33,7 +33,6 @@ from src.test_suit.mindspore_test import HijackMindsporeTestSuite
 from src.test_suit.step_select_test import SelectOneStepTestSuite, SelectFirstStepTestSuite, \
     SelectLastStepTestSuite, SelectMultiStepTestSuite
 from src.test_suit.watch_test import WatchATENHashTestSuite, WatchATENBinTestSuite
-from src.test_suit.llama2_7b_test import Llama2_7bTestSuite
 from src.test_suit.decompose_test import DecomposeTestSuite
 from src.test_suit.inefficient_test import InefficientTestSuite
 from src.test_suit.cli_base_test import CliBaseTestSuite
@@ -66,35 +65,15 @@ def chmod_recursive(path, permission):
             os.chmod(os.path.join(root, f), permission)
 
 
-def read_config(file_path):
-    config = {}
-    try:
-        with open(file_path, 'r') as f:
-            for line in f:
-                line = line.strip()
-                # 跳过注释行和空行
-                if not line or line.startswith('#'):
-                    continue
-                key, value = line.split('=', 1)
-                config[key.strip()] = value.strip()
-    except FileNotFoundError:
-        print(f"config.txt not found!")
-        return None
-    return config
-
-
 def run_tests(working_dir: str, params) -> bool:
     if not os.path.exists(working_dir):
         os.mkdir(working_dir)
-    
-    # config = read_config('./config.txt')
     
     chmod_recursive("msmemscope", 0o777)
     multirank_cmd_command = ["../../msmemscope/output/bin/msmemscope", "bash", "../../testfile/scripts/test_multirank_cmd.sh",
         "--device=npu,cpu", "--log-level=info", "--call-stack=c,python", "--level=0,1"]
     multirank_api_command = ["bash", "../../testfile/scripts/test_multirank_api.sh"]
     multirank_api_db_command = ["bash", "../../testfile/scripts/test_multirank_api_db.sh"]
-    # llama2_7b_cmd = ["../../msmemscope/output/bin/msmemscope", "bash", config.get('llama2_7b_sh_path'), "--log-level=info"]
     base_file_path = "../../testfile/csvfile/memscope_dump_20250428113810.csv"
     compare_file_path = "../../testfile/csvfile/memscope_dump_20250428113811.csv"
     step_compare_cmd = ["../../msmemscope/output/bin/msmemscope", 
@@ -152,9 +131,6 @@ def run_tests(working_dir: str, params) -> bool:
         CpuTensorTestSuite("cpu_tensor_cmd_test", params, "check_cpu_tensor_cmd", cpu_tensor_cmd, 100),
     ]
     
-    if params.llama2_7b:
-        test_suites.append(Llama2_7bTestSuite("llama2_7b_test", params, "check_llama2_7b", llama2_7b_cmd, 1000))
-
     if params.select_steps_case:
         test_suites.append(SelectOneStepTestSuite("select_one_step_test", params, "check_select_one_step", select_one_step_cmd, 100))
         test_suites.append(SelectFirstStepTestSuite("select_first_step_test", params, "check_select_first_step", select_first_step_cmd, 100))
