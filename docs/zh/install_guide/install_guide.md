@@ -91,7 +91,7 @@ bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
 当回显包含以下信息时，表示软件包安装成功。
 
 ```output
-source <path>/msmemscope/set_env.sh
+To set up environment variables, run: source <path>/msmemscope/set_env.sh
 [INFO] Installation completed successfully
 ```
 
@@ -166,7 +166,7 @@ msmemscope --help
 
 ## 6. 附录
 
-### 参数说明
+### 6.1 参数说明
 
 本章节介绍了run格式（.run）软件包相关参数说明，run格式软件包支持通过命令行参数进行一键安装，各个参数之间可以配合使用，用户根据安装需要选择对应参数。
 
