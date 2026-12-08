@@ -53,6 +53,9 @@ else:
 
 def calculate_tensor_size(tensor: torch.Tensor):
     try:
+        base = getattr(tensor, "_data", None)
+        if base is not None and isinstance(base, torch.Tensor):
+            tensor = base
         numel = np.prod(tensor.shape)
         element_size = tensor.itemsize
         size = numel * element_size
