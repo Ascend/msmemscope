@@ -91,7 +91,7 @@ bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
 当回显包含以下信息时，表示软件包安装成功。
 
 ```output
-source <path>/msmemscope/set_env.sh
+To set up environment variables, run: source <path>/msmemscope/set_env.sh
 [INFO] Installation completed successfully
 ```
 

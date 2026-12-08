@@ -657,7 +657,7 @@ engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底
 
 一键分析功能包含两个接口。内存快照（snapshot）场景暂不支持自动使能，仍需手动调用以下接口开启。
 
-- init_framework_hooks(framework,version,component,type):
+- init_framework_hooks(framework,version,component,hook_type):
 
     该接口用于初始化分析补丁。参数说明参见下表。
 
@@ -666,7 +666,7 @@ engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底
     |framework|支持的框架。当前支持vllm_ascend、pytorch、verl和mindspeed_llm，各框架支持的版本、组件与功能组合如下表所示。|
     |version|框架所对应的版本，各框架支持的版本如下表所示。|
     |component|指定需要hook的组件或模块，各框架支持的组件如下表所示。|
-    |type|对应的hook函数。当前支持decompose（内存拆解）和snapshot（内存快照），各框架/版本/组件组合可用的功能如下表所示。|
+    |hook_type|对应的hook函数。当前支持decompose（内存拆解）和snapshot（内存快照），各框架/版本/组件组合可用的功能如下表所示。|
 
     一键分析支持的场景、框架、版本、组件与功能组合如下表所示。
 
@@ -685,7 +685,7 @@ engine 布局没有独立 RM worker。`@ops` 是 ACCESS 事件的算子名兜底
     > 0.7.x 的 `worker` 同时覆盖 legacy worker 和 engine；0.8+ 使用 engine
     > worker。
     > 版本键说明与自动拆解一致，可参见[自动拆解功能介绍](#自动拆解功能介绍)。
-    > 内存拆解（decompose）场景下钩子已自动使能，一般无需手动调用；若手动调用该接口且type为decompose，自动使能将会让位（互斥语义），以手动注册为准。
+    > 内存拆解（decompose）场景下钩子已自动使能，一般无需手动调用；若手动调用该接口且hook_type为decompose，自动使能将会让位（互斥语义），以手动注册为准。
 
 - cleanup_framework_hooks()
 
