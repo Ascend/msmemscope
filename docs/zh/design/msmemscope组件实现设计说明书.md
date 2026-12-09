@@ -33,7 +33,7 @@
 | 上下文视图 | 给出组件的上下文，说明组件外部的交互和依赖关系 |
 | 逻辑视图 | 阐述组件的各个功能模块的静态关系，通过组件图来表示 |
 | 开发视图 | 表达完成各个功能模块所需要的子模块，以UML类图的形式展示                              |
-| 交互视图 | 展示各个模块之间的动态交互关系，阐述其并发、同步等逻辑，主要以时序图进行表示
+| 交互视图 | 展示各个模块之间的动态交互关系，阐述其并发、同步等逻辑，主要以时序图进行表示|
 
 ## 2.开发视图
 
@@ -113,7 +113,7 @@ NA
 
 1. 接口描述
 
-   ```tex
+   ```text
    框架模块主要有几大功能（接口）：  
    *支持解析linux命令行，生成数据采集和分析配置
    *fork子进程拉起客户脚本
@@ -123,7 +123,7 @@ NA
 
 2. 接口清单
 
-   ```tex
+   ```text
    接口名：UserCommand Parse(int32_t argc, char **argv)
    接口功能：解析命令行，生成配置。
    接口方向：从命令行输入到框架模块
@@ -133,7 +133,7 @@ NA
    注意事项：命令行输入需要符合预先设置的规则，否则会解析失败，流程终止，返回help信息打印。
    ```
 
-   ```tex
+   ```text
    接口名：void Process::Launch(const std::vector<std::string> &execParams)
    接口功能：fork进程，配合execvpe拉起客户脚本。（在此之前需要设置LD_PRELOAD变量）
    接口方向：框架模块内部重要接口
@@ -143,7 +143,7 @@ NA
    注意事项：拉起客户子进程后，主进程进入等待状态，直到子进程自然结束或者异常退出。
    ```
 
-   ```tex
+   ```text
    接口名：int ServerProcess::Notify(std::size_t clientId, const std::string& msg)
    接口功能：利用共享内存发送数据
    接口方向：从server端到client端
@@ -153,7 +153,7 @@ NA
    注意事项：当发送失败时需要有对应的维测或者重发机制。（ClientProcess有对称的接口，此处不再赘述）
    ```
 
-   ```tex
+   ```text
    接口名：int ServerProcess::Wait(std::size_t clientId, std::string& msg);
    接口功能：利用共享内存接收数据
    接口方向：从client端到server端
@@ -163,7 +163,7 @@ NA
    注意事项：当接收失败时需要有对应的维测或者重发机制。（ClientProcess有对称的接口，此处不再赘述）
    ```
 
-   ```tex
+   ```text
    接口名：void Process::MsgHandle(size_t &clientId, std::string &msg)
    接口功能：对client传给server的数据包进行解包和第一层分发，对于log消息，转发log模块处理，对于记录消息，转发记录处理模块。
    接口方向：从client端到server端
@@ -173,7 +173,7 @@ NA
    注意事项：存在多client并发往server发送消息的情况，因此各个管道的解包缓冲带需要独立，避免相互影响。
    ```
 
-   ```tex
+   ```text
    接口名：bool EventRouter::Route(std::shared_ptr<EventBase> event)
    接口功能：无状态事件路由入口，CLI和Python API模式共用。内部委托给EventHandler三阶段处理。
    接口方向：框架模块内部
@@ -183,7 +183,7 @@ NA
    注意事项：所有数据采集模块上报的事件统一通过此接口进入框架层，替代了原有的Process::SendEvent中switch-case硬编码分发。
    ```
 
-   ```tex
+   ```text
    接口名：void EventHandler(std::shared_ptr<EventBase> event)
    接口功能：事件处理编排函数，内部按三阶段顺序执行：
             UpdateMemoryState（更新内存块状态追踪，含影子事件处理）
@@ -196,7 +196,7 @@ NA
    注意事项：影子事件在UpdateMemoryState阶段处理完毕后跳过后续分发和清理。
    ```
 
-   ```tex
+   ```text
    接口名：void EventDispatcher::DispatchEvent(std::shared_ptr<EventBase>& event, MemoryState* state)
    接口功能：对框架模块收到的数据事件进行统一分发，所有分析器（Dump、DecomposeAnalyzer、InefficientAnalyzer、HalAnalyzer、StepInnerAnalyzer）均通过此接口接收事件。
    接口方向：从框架模块到分析模块。
@@ -206,7 +206,7 @@ NA
    注意事项：仅对注册了的分析器转发对应的event，不注册不转发。
    ```
 
-   ```tex
+   ```text
    接口名：void EventDispatcher::Subscribe(const SubscriberId& id, const std::vector<EventBaseType>& eventTypes, const Priority& priority, const HandlerFunc& func)
    接口功能：分析器向数据转发模块发送注册接口
    接口方向：从分析模块到框架模块
@@ -216,7 +216,7 @@ NA
    注意事项：仅对注册了的分析器转发对应的event，不注册不转发，且转发有优先级，由priority参数控制。
    ```
 
-   ```tex
+   ```text
    接口名：void EventDispatcher::UnSubscribe(const SubscriberId& id)
    接口功能：分析器向数据转发模块发送解注册接口
    接口方向：从分析模块到框架模块
@@ -230,7 +230,7 @@ NA
 
 1. 接口描述
 
-   ```tex
+   ```text
    数据采集模块主要有几大功能（接口）：  
    *各个数据采集项的hook接口
    *控制当前系统是否需要采集数据以及采集哪些数据的接口
@@ -239,7 +239,7 @@ NA
 
 2. 接口清单
 
-   ```tex
+   ```text
    接口名：drvError_t halMemAlloc(void **pp, unsigned long long size, unsigned long long flag);
    drvError_t halMemFree(void *pp);
    接口功能：用于劫持hal层显存分配和使用的接口
@@ -250,7 +250,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：atb::Status _ZN3atb6Runner7ExecuteERNS_17RunnerVariantPackE(atb::Runner* thisPtr, atb::RunnerVariantPack& runnerVariantPack)
    接口功能：劫持atb op执行接口，获取atb op执行的信息
    接口方向：atb->工具
@@ -260,7 +260,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：void _ZN3atb9StoreUtil15SaveLaunchParamEPvRKN3Mki11LaunchParamERKSs(aclrtStream stream, const Mki::LaunchParam& launchParam, const std::string& dirPath)
    接口功能：劫持atb kernel执行接口，获取atb kernel执行信息
    接口方向：atb->工具
@@ -270,7 +270,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：aclError aclInit(const char *configPath)
    aclError aclFinalize()
    接口功能：劫持acl初始化和结束接口
@@ -281,7 +281,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：rtError_t rtKernelLaunch(const void *stubFunc, uint32_t blockDim, void *args, uint32_t argsSize, rtSmDesc_t *smDesc, rtStream_t stm)
    接口功能：劫持kernellaunch相关的接口（类似的还有几个，此处不再赘述）
    接口方向：runtime->工具
@@ -291,7 +291,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：bool EventTraceManager::IsNeedTrace(EventBaseType type)
    接口功能：判断某个采集项当前是否需要采集
    接口方向：采集模块内部
@@ -301,7 +301,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：bool EventReport::SendEvent(std::shared_ptr<EventBase> event)
    接口功能：将某个采集项从数据采集模块发送到框架模块
    接口方向：采集模块内部
@@ -311,7 +311,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：bool EventTraceManager::ShouldCollectShadowEvents()
    接口功能：判断当前是否应进入影子采集模式。仅取决于：
            状态为NOT_IN_TRACING、且已配置alloc或free事件。
@@ -322,7 +322,7 @@ NA
    注意事项：影子模式下Hook仅上报addr、size、poolType、device，不采集调用栈。
    ```
 
-   ```tex
+   ```text
    接口名：TraceMode DetermineTraceMode()
    接口功能：统一判断当前追踪模式（NORMAL=正常采集含调用栈，SHADOW=影子采集最小数据集，SKIP=不采集）。
             供各Hook入口统一调用，消除重复的三分支判断逻辑。
@@ -333,7 +333,7 @@ NA
    注意事项：NORMAL模式下继续采集调用栈等完整信息；SHADOW模式下仅上报最小数据集。
    ```
 
-   ```tex
+   ```text
    接口名：void EventTraceManager::PromoteHistoricalStates()
    接口功能：在msmemscope.start()调用时，遍历所有带影子标记的MemoryState，
             对isShadowCreated的块合成MALLOC事件落盘，对isShadowFreed的块合成FREE事件落盘并清理state。
@@ -348,7 +348,7 @@ NA
 
 1. 接口描述
 
-   ```tex
+   ```text
    数据分析模块主要有几大功能（接口）：  
    *分析模块的入口（抽象接口）
    *各个分析器的分析入口（具体接口）
@@ -356,7 +356,7 @@ NA
 
 2. 接口清单
 
-   ```tex
+   ```text
    接口名：void AnalyzerBase::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state) = 0;
    接口功能：分析模块对外的抽象接口
    接口方向：从框架模块到分析模块
@@ -366,7 +366,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：void Dump::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
    接口功能：dump模块的主要接口
    接口方向：从框架模块到分析模块
@@ -376,7 +376,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：void InefficientAnalyzer::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
    接口功能：低效显存模式识别的主要接口
    接口方向：从框架模块到分析模块
@@ -386,7 +386,7 @@ NA
    注意事项：NA。
    ```
 
-   ```tex
+   ```text
    接口名：void DecomposeAnalyzer::EventHandle(std::shared_ptr<EventBase>& event, MemoryState* state)
    接口功能：显存拆解的主要接口
    接口方向：从框架模块到分析模块
@@ -420,7 +420,7 @@ NA
 
 ![image](./figures/71dcaade-e055-40e4-901c-ad2e4d5766a3.png)
 
-1. 解析对比的命令行参数，并且csv中对应的数据，然后取出kernelLaunch的数据进行比较。
+1. 解析对比的命令行参数，并且csv中对应的数据，然后取出Kernel Launch的数据进行比较。
 2. 对两个文件的KernelLaunch的名称进行Myers算法比较，该算法的核心是将文本序列比较问题转化为编辑图的路径搜索问题。当构建出两个序列的最优图路径后，就是从终点回溯路径，该路径包含了 Kernel 名称存在差异和相同的位置，当回溯到每个点时，再根据KernelLaunch的Id查找并计算内存变化的数据即可。
 3. 最后将记录的每个 Kernel 内存变化数据保存到比较的结果文件。
 
@@ -522,7 +522,7 @@ NA
 1. 测试工程设计
    UT目录test和源码csrc目录平级，内部子目录和功能代码对称。
 
-   ```tex
+   ```text
    memscope
    |-- build
       |-- build.py
@@ -543,7 +543,7 @@ NA
 
    冒烟工程目录如下：包含msmemscope交付件目录（msmemscope）、冒烟用例源码目录（src）、测试脚本目录（testfile）以及产物和日志目录（workbench），workbench下的子目录和测试套一一对应，方便问题定位。
 
-   ```tex
+   ```text
    smoke
    |-- msmemscope
       |-- output
