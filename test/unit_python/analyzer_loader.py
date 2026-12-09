@@ -65,3 +65,24 @@ def load_analyzer(module_name):
     _load_submodule("base")
     _load_submodule("utility_function")
     return _load_submodule(module_name)
+
+
+def load_analyzer_package():
+    """加载 msmemscope.analyzer 包级 __init__.py, 返回包模块对象"""
+    msmemscope_pkg = _get_or_create_module("msmemscope")
+    msmemscope_pkg.__path__ = [_MSMEMSCOPE_DIR]
+    # 预加载 __init__.py 中 from .xxx import 的依赖
+    _load_submodule("base")
+    _load_submodule("utility_function")
+    _load_submodule("leaks")
+    _load_submodule("inefficient")
+
+    spec = importlib.util.spec_from_file_location(
+        "msmemscope.analyzer",
+        os.path.join(_ANALYZER_DIR, "__init__.py"),
+        submodule_search_locations=[_ANALYZER_DIR],
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["msmemscope.analyzer"] = module
+    spec.loader.exec_module(module)
+    return module
