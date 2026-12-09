@@ -127,5 +127,36 @@ class TestUserInterface(unittest.TestCase):
         _describer_mock().describe_addr.assert_called_once_with(0x3000, [("direct", _mod.USER_DEFINED_1)])
 
 
+class TestDescribeAddressExtraction(unittest.TestCase):
+    """地址提取: int 直接透传, tensor 走 data_ptr(), 不支持类型抛 NotImplementedError"""
+
+    class _FakeTensor:
+        def __init__(self, ptr):
+            self._ptr = ptr
+
+        def data_ptr(self):
+            return self._ptr
+
+    def setUp(self):
+        _describer_mock().reset_mock()
+
+    def test_tensor_obj_uses_data_ptr(self):
+        # 非 int 对象走 _get_address 路径, 取 data_ptr() 作为地址
+        tensor = self._FakeTensor(0x4000)
+        _mod.describer(tensor, "tensor_owner")
+        _describer_mock().describe_addr.assert_called_once_with(
+            0x4000, [("tensor_owner", _mod.USER_DEFINED_1)])
+        self.assertEqual(_mod.Describe._get_address(self._FakeTensor(0x5000)), 0x5000)
+
+    def test_unsupported_obj_raises_not_implemented(self):
+        # 无 data_ptr 的对象: AttributeError 链接到 NotImplementedError 向上抛出
+        with self.assertRaises(NotImplementedError) as ctx:
+            _mod.Describe._get_address(object())
+        self.assertIsInstance(ctx.exception.__cause__, AttributeError)
+        with self.assertRaises(NotImplementedError):
+            _mod.describer(object(), "bad_owner")
+        _describer_mock().describe_addr.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

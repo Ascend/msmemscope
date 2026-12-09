@@ -100,6 +100,20 @@ class TestParseVersion(unittest.TestCase):
         self.assertEqual(_mod._parse_version("2.10.1"), (2, 10, 1))
 
 
+class TestNextBranch(unittest.TestCase):
+    """分支上界: _next_branch 用于区间键上界(如 2.6-2.9 覆盖 2.9.x 全部补丁)"""
+
+    def test_single_segment_version(self):
+        # line 56: 单段版本号走 else 分支, 末段自增
+        self.assertEqual(_mod._next_branch((3,)), (4,))
+        self.assertEqual(_mod._next_branch((0,)), (1,))
+
+    def test_multi_segment_version_resets_patch(self):
+        # 多段版本号: 倒数第二段 +1, 末段(补丁位)清零
+        self.assertEqual(_mod._next_branch((2, 9, 0)), (2, 10, 0))
+        self.assertEqual(_mod._next_branch((2, 9, 5)), (2, 10, 0))
+
+
 class TestMatchVersion(unittest.TestCase):
     """版本键匹配: 精确 / 最低版本 / 区间 / 通配"""
 
@@ -212,6 +226,26 @@ class TestGetHookEntries(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             entries = _mod.memscope_hijack_map.get_hook_entries("unknown_fw", "1.0", "c", "decompose")
         self.assertEqual(entries, [])
+
+    def test_unknown_component_warns_and_returns_empty(self):
+        # line 843-848: 框架/版本存在但组件未知 → 告警并列出当前支持的组件, 返回 []
+        with redirect_stdout(io.StringIO()) as buf:
+            entries = _mod.memscope_hijack_map.get_hook_entries(
+                "pytorch", "2.11.0", "no_such_component", "decompose")
+        self.assertEqual(entries, [])
+        self.assertIn("no_such_component", buf.getvalue())
+        self.assertIn("组件", buf.getvalue())
+        self.assertIn("fsdp1", buf.getvalue())  # 提示当前支持组件
+
+    def test_unknown_hook_type_warns_and_returns_empty(self):
+        # line 852-857: 组件存在但钩子类型未知 → 告警并列出当前支持的钩子类型, 返回 []
+        with redirect_stdout(io.StringIO()) as buf:
+            entries = _mod.memscope_hijack_map.get_hook_entries(
+                "pytorch", "2.11.0", "fsdp1", "no_such_hook_type")
+        self.assertEqual(entries, [])
+        self.assertIn("no_such_hook_type", buf.getvalue())
+        self.assertIn("钩子类型", buf.getvalue())
+        self.assertIn("decompose", buf.getvalue())  # 提示当前支持类型
 
     def test_vllm_decompose_regression(self):
         entries = _mod.memscope_hijack_map.get_hook_entries("vllm_ascend", "11.0", "worker", "decompose")
@@ -405,6 +439,11 @@ class TestGetHookletList(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             ret = hooklet.posthook_func("ok", "inst")
         self.assertEqual(ret, "ok")
+
+    def test_run_callback_without_callback_returns_early(self):
+        """line 167: 未设置 callback 时 _run_callback 直接返回, 不执行任何标记逻辑"""
+        hooklet = _mod.MemScopeHooklet("decompose", "a.b", "C", "f")
+        self.assertIsNone(hooklet._run_callback("ret", (), {}))
 
     def test_invalid_mark_skipped(self):
         with redirect_stdout(io.StringIO()) as buf:

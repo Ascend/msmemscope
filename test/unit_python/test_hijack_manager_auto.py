@@ -354,6 +354,75 @@ class TestLazyActivation(unittest.TestCase):
         self.assertNotIn("vllm_ascend.worker.model_runner_v1", _UTIL.HiJackerPathFinder._modules_of_interest)
 
 
+class TestInitCleanupEdgeCases(TestAutoEnableBase):
+    """补覆盖: init_framework_hooks / cleanup_framework_hooks / _disable_decompose_hooks 的
+    空列表与异常分支(hijack_manager.py line 41/65-66/70/80-81/85-86/155/159-160)"""
+
+    def test_init_empty_hooklet_list_returns_early(self):
+        """line 41: hooklet_list 为空 → 静默返回, 不注册 handler 也不打印成功信息"""
+        with unittest.mock.patch.object(_mod.memscope_hijack_map, "get_hooklet_list", return_value=[]), \
+                redirect_stdout(io.StringIO()) as buf:
+            self.manager.init_framework_hooks("vllm_ascend", "11.0", "worker", "decompose")
+        self.assertEqual(self.mock_hijacker.call_count, 0)
+        self.assertEqual(self.manager.registered_handlers, [])
+        self.assertNotIn("successfully", buf.getvalue())
+
+    def test_init_hijacker_exception_prints_error_and_returns(self):
+        """line 65-66/70: hijacker 注册抛异常 → 打印 Error 并立即 return, 已注册的 handler 不回滚"""
+        self.mock_hijacker.side_effect = RuntimeError("mock register failure")
+        with redirect_stdout(io.StringIO()) as buf:
+            self.manager.init_framework_hooks("vllm_ascend", "11.0", "worker", "decompose")
+        self.assertIn("Error", buf.getvalue())
+        self.assertIn("mock register failure", buf.getvalue())
+        self.assertEqual(self.mock_hijacker.call_count, 1)  # 首条目即失败并中断
+        self.assertEqual(self.manager.registered_handlers, [])
+        self.assertTrue(self.manager._manual_decompose_init_called)  # decompose 标记在循环前已置位
+
+    def test_cleanup_empty_handlers_prints_and_returns(self):
+        """line 80-81: 无任何 handler → 打印 nothing to release 并返回"""
+        with redirect_stdout(io.StringIO()) as buf:
+            self.manager.cleanup_framework_hooks()
+        self.assertIn("nothing to release", buf.getvalue())
+        self.assertEqual(self.mock_release.call_count, 0)
+
+    def test_cleanup_release_exception_prints_error_and_clears(self):
+        """line 85-86: release 抛异常 → 打印 Error 继续循环, 结束后全部列表仍被清空"""
+        self.manager.registered_handlers = ["h1", "h2"]
+        self.manager.auto_registered_handlers = ["a1"]
+        self.mock_release.side_effect = RuntimeError("mock release failure")
+        with redirect_stdout(io.StringIO()) as buf:
+            self.manager.cleanup_framework_hooks()
+        self.assertEqual(self.mock_release.call_count, 3)  # 手动+自动全量释放
+        self.assertIn("Error", buf.getvalue())
+        self.assertIn("mock release failure", buf.getvalue())
+        self.assertEqual(self.manager.registered_handlers, [])
+        self.assertEqual(self.manager.auto_registered_handlers, [])
+        self.assertEqual(self.manager._enabled_targets, set())
+        self.assertEqual(self.manager._enabled_registrations, set())
+
+    def test_disable_empty_auto_handlers_returns_silently(self):
+        """line 155: auto_registered_handlers 为空 → 静默返回(不调用 release 不打印)"""
+        with redirect_stdout(io.StringIO()) as buf:
+            self.manager._disable_decompose_hooks()
+        self.assertEqual(self.mock_release.call_count, 0)
+        self.assertEqual(buf.getvalue(), "")
+
+    def test_disable_release_exception_warns_and_clears(self):
+        """line 159-160: release 抛异常 → 打印 Warning 继续循环, auto 列表与目标集合仍被清空"""
+        self.manager.auto_registered_handlers = ["a1", "a2"]
+        self.manager._enabled_targets.add(("m", "C", "f"))
+        self.manager._enabled_registrations.add(("m", "C", "f", 0, ()))
+        self.mock_release.side_effect = RuntimeError("mock release failure")
+        with redirect_stdout(io.StringIO()) as buf:
+            self.manager._disable_decompose_hooks()
+        self.assertEqual(self.mock_release.call_count, 2)
+        self.assertIn("Warning", buf.getvalue())
+        self.assertIn("mock release failure", buf.getvalue())
+        self.assertEqual(self.manager.auto_registered_handlers, [])
+        self.assertEqual(self.manager._enabled_targets, set())
+        self.assertEqual(self.manager._enabled_registrations, set())
+
+
 class TestTorchIndependence(unittest.TestCase):
     """UT-11: Python 侧 enable/disable 不依赖 torch(C++ MemScopePythonCall 的 torch 门控见 cpython.cpp)"""
 

@@ -27,7 +27,7 @@ import os
 import sys
 import types
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "python", "msmemscope")
 
@@ -183,6 +183,87 @@ class TestGlobalOptimizerStepHook(unittest.TestCase):
         opt = types.SimpleNamespace(param_groups=[{"params": [param]}], state={})
         _mod.global_optimizer_step_hook(opt, (), {})
         describer.describe_addr.assert_called_once_with(0x100, [("weight", _DESC.DETAIL_1)])
+
+
+class TestOptimizerStepHookLifecycle(unittest.TestCase):
+    """enable/disable/__del__ 生命周期与模块级转发函数"""
+
+    def setUp(self):
+        self.reg = _mod.register_optimizer_step_post_hook
+        self.reg.reset_mock()
+        self.reg.side_effect = None
+        # 模块级单例初始状态: 未启用、无 handle
+        self.assertIsNone(_mod.optimizer_step_hook.global_handle)
+        self.assertFalse(_mod.optimizer_step_hook.enabled)
+
+    def tearDown(self):
+        # 模块级单例复位, 不影响其他用例
+        _mod.optimizer_step_hook.global_handle = None
+        _mod.optimizer_step_hook.enabled = False
+
+    def test_enable_registers_and_sets_flag(self):
+        hook = _mod.OptimizerStepHook()
+        hook.enable()
+        self.reg.assert_called_once_with(_mod.global_optimizer_step_hook)
+        self.assertTrue(hook.enabled)
+        self.assertIs(hook.global_handle, self.reg.return_value)
+
+    def test_enable_repeated_overwrites_handle(self):
+        # 重复 enable: torch 侧会注册两个 hook, 后者覆盖 handle
+        handle1, handle2 = MagicMock(), MagicMock()
+        self.reg.side_effect = [handle1, handle2]
+        hook = _mod.OptimizerStepHook()
+        hook.enable()
+        hook.enable()
+        self.assertEqual(self.reg.call_count, 2)
+        self.assertIs(hook.global_handle, handle2)
+        self.assertTrue(hook.enabled)
+
+    def test_disable_without_handle_early_returns(self):
+        hook = _mod.OptimizerStepHook()
+        hook.enabled = True
+        hook.disable()
+        self.assertFalse(hook.enabled)
+        self.reg.return_value.remove.assert_not_called()
+
+    def test_disable_releases_handle(self):
+        hook = _mod.OptimizerStepHook()
+        hook.enable()
+        hook.disable()
+        self.reg.return_value.remove.assert_called_once()
+        self.assertFalse(hook.enabled)
+
+    def test_del_disables_when_enabled(self):
+        # enabled 状态下析构 -> 自动 disable(mock sys.is_finalizing 固定测试时机)
+        hook = _mod.OptimizerStepHook()
+        hook.enable()
+        fake_sys = MagicMock()
+        fake_sys.is_finalizing.return_value = False
+        with patch.object(_mod, "sys", fake_sys):
+            hook.__del__()
+        self.reg.return_value.remove.assert_called_once()
+        self.assertFalse(hook.enabled)
+
+    def test_del_skips_when_finalizing(self):
+        # 解释器退出阶段 -> 不再触发 disable
+        hook = _mod.OptimizerStepHook()
+        hook.enable()
+        fake_sys = MagicMock()
+        fake_sys.is_finalizing.return_value = True
+        with patch.object(_mod, "sys", fake_sys):
+            hook.__del__()
+        self.reg.return_value.remove.assert_not_called()
+        self.assertTrue(hook.enabled)
+
+    def test_module_level_forward(self):
+        # 模块级转发函数作用于单例 optimizer_step_hook
+        inst = _mod.optimizer_step_hook
+        _mod.enable_optimizer_step_hook()
+        self.assertTrue(inst.enabled)
+        self.assertIs(inst.global_handle, self.reg.return_value)
+        _mod.disable_optimizer_step_hook()
+        self.assertFalse(inst.enabled)
+        self.reg.return_value.remove.assert_called_once()
 
 
 if __name__ == "__main__":
