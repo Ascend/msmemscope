@@ -19,7 +19,8 @@
 record_function.py 单元测试: RecordFunction 上下文管理器/装饰器
 
 运行: cd test/unit_python && python -m unittest -v test_record_function
-不依赖 _msmemscope 编译产物(通过 sys.modules mock 注入 _record_function)
+不依赖 _msmemscope 编译产物: 使用独立合成包名加载被测模块,
+通过 mock.patch.dict 临时注入 _record_function, 加载后恢复 sys.modules。
 """
 
 import importlib.util
@@ -27,29 +28,28 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _SRC = Path(__file__).resolve().parents[2] / "python" / "msmemscope"
-
-
-def _get_or_create_module(name):
-    mod = sys.modules.get(name)
-    if mod is None:
-        mod = types.ModuleType(name)
-        sys.modules[name] = mod
-    return mod
+_SYNTHETIC_PACKAGE = "_ut_msmemscope_record_function"
 
 
 def _load_record_function():
-    pkg = _get_or_create_module("msmemscope")
-    pkg.__path__ = [str(_SRC)]
-    native = _get_or_create_module("msmemscope._msmemscope")
+    """以合成包名加载 record_function.py, 不污染真实的 msmemscope 包"""
+    package = types.ModuleType(_SYNTHETIC_PACKAGE)
+    package.__path__ = [str(_SRC)]
+    native = types.ModuleType(f"{_SYNTHETIC_PACKAGE}._msmemscope")
     native._record_function = MagicMock(name="_record_function")
-    spec = importlib.util.spec_from_file_location(
-        "msmemscope.record_function", str(_SRC / "record_function.py"))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["msmemscope.record_function"] = module
-    spec.loader.exec_module(module)
+    with patch.dict(sys.modules, {
+        _SYNTHETIC_PACKAGE: package,
+        f"{_SYNTHETIC_PACKAGE}._msmemscope": native,
+    }):
+        spec = importlib.util.spec_from_file_location(
+            f"{_SYNTHETIC_PACKAGE}.record_function", str(_SRC / "record_function.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+    # patch.dict 退出后合成模块已从 sys.modules 移除; 已加载模块对象仍持有依赖引用
     return module
 
 
@@ -57,7 +57,7 @@ class TestRecordFunction(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = _load_record_function()
-        cls.recorder = sys.modules["msmemscope._msmemscope"]._record_function
+        cls.recorder = cls.mod._record_function
 
     def setUp(self):
         self.recorder.reset_mock()

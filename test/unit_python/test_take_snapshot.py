@@ -19,7 +19,8 @@
 take_snapshot.py 单元测试: 显存快照裸接口与上下文管理器/装饰器
 
 运行: cd test/unit_python && python -m unittest -v test_take_snapshot
-不依赖 torch_npu/_msmemscope(通过 sys.modules mock 注入)
+不依赖 torch_npu/_msmemscope: 被测模块以合成包名加载; torch_npu 使用
+新建的假模块并通过 mock.patch.dict 在类级别临时注入, 用例结束后自动恢复。
 """
 
 import contextlib
@@ -29,23 +30,36 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _SRC = Path(__file__).resolve().parents[2] / "python" / "msmemscope"
+_SYNTHETIC_PACKAGE = "_ut_msmemscope_take_snapshot"
 
 
-def _get_or_create_module(name):
-    mod = sys.modules.get(name)
-    if mod is None:
-        mod = types.ModuleType(name)
-        sys.modules[name] = mod
-    return mod
+def _load_take_snapshot():
+    """以合成包名加载 take_snapshot.py, 不污染真实的 msmemscope 包"""
+    package = types.ModuleType(_SYNTHETIC_PACKAGE)
+    package.__path__ = [str(_SRC)]
+    native = types.ModuleType(f"{_SYNTHETIC_PACKAGE}._msmemscope")
+    native._take_snapshot = MagicMock(name="_take_snapshot")
+    with patch.dict(sys.modules, {
+        _SYNTHETIC_PACKAGE: package,
+        f"{_SYNTHETIC_PACKAGE}._msmemscope": native,
+    }):
+        spec = importlib.util.spec_from_file_location(
+            f"{_SYNTHETIC_PACKAGE}.take_snapshot", str(_SRC / "take_snapshot.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+    # patch.dict 退出后合成模块已从 sys.modules 移除; 已加载模块对象仍持有依赖引用
+    return module
 
 
-def _install_fake_torch_npu():
-    torch_npu = _get_or_create_module("torch_npu")
+def _make_fake_torch_npu():
+    """构造全新的假 torch_npu/torch_npu.npu 模块, 绝不修改真实模块"""
+    torch_npu = types.ModuleType("torch_npu")
     torch_npu.__path__ = []
-    npu = _get_or_create_module("torch_npu.npu")
+    npu = types.ModuleType("torch_npu.npu")
     torch_npu.npu = npu
     npu.current_device = MagicMock(return_value=0)
     npu.memory_reserved = MagicMock(return_value=100)
@@ -53,28 +67,18 @@ def _install_fake_torch_npu():
     npu.memory_allocated = MagicMock(return_value=50)
     npu.max_memory_allocated = MagicMock(return_value=150)
     npu.mem_get_info = MagicMock(return_value=(1000, 2000))
-    return npu
-
-
-def _load_take_snapshot():
-    pkg = _get_or_create_module("msmemscope")
-    pkg.__path__ = [str(_SRC)]
-    native = _get_or_create_module("msmemscope._msmemscope")
-    native._take_snapshot = MagicMock(name="_take_snapshot")
-    spec = importlib.util.spec_from_file_location(
-        "msmemscope.take_snapshot", str(_SRC / "take_snapshot.py"))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["msmemscope.take_snapshot"] = module
-    spec.loader.exec_module(module)
-    return module
+    return {"torch_npu": torch_npu, "torch_npu.npu": npu}, npu
 
 
 class TestTakeSnapshot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.npu = _install_fake_torch_npu()
         cls.mod = _load_take_snapshot()
-        cls.snapshot = sys.modules["msmemscope._msmemscope"]._take_snapshot
+        cls.snapshot = cls.mod._take_snapshot
+        fake_modules, cls.npu = _make_fake_torch_npu()
+        cls._sys_patcher = patch.dict(sys.modules, fake_modules)
+        cls._sys_patcher.start()
+        cls.addClassCleanup(cls._sys_patcher.stop)
 
     def setUp(self):
         self.npu.current_device.reset_mock()
