@@ -57,7 +57,7 @@ msMemScope工具的安装，请参见《[msMemScope工具安装指南](../instal
     ```python
     import msmemscope
 
-    msmemscope.config(call_stack="c:10,python:5", events="launch,alloc,free", level="0", device="npu", analysis="leaks,decompose", watch="op0,op1,full-content", format="db", output_path="/home/projects/output")
+    msmemscope.config(call_stack="c:10,python:5", events="launch,alloc,free", level="op", device="npu", analysis="leaks,decompose", watch="op0,op1,full-content", format="db", output_path="/home/projects/output")
     msmemscope.start()   # 开启采集
     train()              # train()为用户代码
     msmemscope.stop()    # 退出采集
@@ -75,19 +75,7 @@ msMemScope工具的安装，请参见《[msMemScope工具安装指南](../instal
 
     > [!NOTE]
     >
-    > Python Trace采集功能将于MindStudio 26.0.0版本下线，可通过Python接口采集方式，自定义设置events="traceback"，采集Python Trace事件，可参见[Python接口采集](#Python接口采集)。
-
-    1. 在msMemScope工具中，增加Python接口，用以开启和关闭Tracer功能，在start和stop之间的Python代码，会落盘Trace数据。代码示例如下：
-
-        ```python
-        import msmemscope
-
-        msmemscope.tracer.start()  # 开启Tracer功能
-        train()                    # train()为用户代码
-        msmemscope.tracer.stop()   # 关闭Tracer功能
-        ```
-
-    2. 执行完成后，会生成名称为python_trace_{*TID*}_{*timestamp*}.csv的文件，具体文件信息可参见《[输出文件说明](./output_file_spec.md)》。
+    > 可通过Python接口采集方式，自定义设置events="traceback"，采集Python Trace事件，可参见[Python接口采集](#Python接口采集)。
 
 - 自定义采集
 
@@ -223,11 +211,11 @@ msmemscope.stop()  # 退出采集
 |--analysis|可选|启用相关内存分析功能。默认值为leaks，使用`none`关键字可不启用任何分析功能；可多选，取值间以逗号（全角半角逗号均可）分隔，示例：--analysis=leaks,decompose。<br> - **leaks**：识别内存泄漏事件。<br> - **inefficient**：识别低效内存，支持识别ATB LLM和Ascend for PyTorch单算子场景的低效内存，低效内存识别可通过接口设置，具体操作可参见[API参考](../api_reference/api.md)。<br> - **decompose**：开启内存拆解功能。<br> - **oom[:K]**：开启OOM详细分析功能，K为可选值，表示采集Top-K条未释放内存记录，默认值为10，取值范围[1,1000]，超出范围或非法取值时报错。当OOM发生时，自动采集触发OOM的操作信息（func、req_size、ret）、按时间排序的最近K条未释放记录，以及按大小排序的最大K条未释放记录。开启此功能后会自动联动开启alloc和free事件采集，无需额外配置--events参数。具体使用方式可参见[OOM分析功能介绍](./memory_analysis.md#oom分析功能介绍)。<br> - **host-leaks**：启用Host堆内存泄漏检测，检测区间内申请且未释放的Host堆内存块按调用栈聚合输出泄漏概览报告；与leaks、decompose、inefficient、oom互斥，同一配置中不可同时启用。详细参数与使用方式可参见[Host堆内存泄漏检测功能介绍](./memory_analysis.md#host堆内存泄漏检测功能介绍)。<br> - **none**：不启用任何分析功能。当`none`与其他分析类型值同时出现时，以`none`为准（清空所有分析类型），同时输出warning提示。|
 |--format|可选|输出的文件格式。可选项有db和csv，根据需求选择一种格式，取值不可为空，默认值为csv，示例：--format=db。<br> 当输出文件为db格式时，可使用MindStudio Insight工具展示，请参见[MindStudio Insight内存调优](https://gitcode.com/Ascend/msinsight/blob/master/docs/zh/user_guide/memory_tuning/memscope_memory_tuning.md)。<br> - **db**：db格式文件。<br> - **csv**：csv格式文件。<br> 旧参数名--data-format仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--watch|可选|内存块监测。可选项有start、out{*id*}、end和full-content，可多选，其中end为必选，取值间以逗号（全角半角逗号均可）分隔。参数设置格式为：--watch=start:out{*id*},end,full-content，示例：--watch=op0:0,end,full-content。<br> - **start**：可选，字符串形式，表示一个算子，不同框架下格式不同。当需要设置out{*id*}时，start为必选。<br> - **out{*id*}**：可选，表示算子的output编号。当Tensor为一个列表时，可以指定需要落盘的Tensor，取值为Tensor在列表中的下标编号。<br> - **end**：必选，字符串形式，表示一个算子，不同框架下格式不同。<br> - **full-content**：可选，如果选择该值，表示落盘完整的Tensor数据，如果不选，则落盘Tensor对应的哈希值。|
-|--output-path|可选|指定输出文件落盘路径，路径最大输入长度为4096字符。默认的落盘目录为“memscopeDumpResults”。示例：--output-path=/home/projects/output。<br> 旧参数名--output仍兼容使用，但已废弃，使用时会有弃用告警提示。|
+|--output-path, -o|可选|指定输出文件落盘路径，路径最大输入长度为4096。默认的落盘目录为“memscopeDumpResults”。示例：--output-path=/home/projects/output。<br> 旧参数名--output仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--log-level|可选|指定输出日志的级别，可选值有debug、info、warning、error，默认值为info。示例：--log-level=warning。<br> - **debug**：输出debug级别日志。<br> - **info**：输出info级别日志。<br> - **warning**：输出warning级别日志。<br> - **error**：输出error级别日志。<br> 旧取值warn仍兼容使用（等价于warning），但已废弃，使用时会有弃用告警提示。|
 |--compare|可选|开启Step间内存数据对比功能。仅当使用内存对比功能时，需要设置此参数。|
 |--timeout|可选|内存对比中路径构建和差异构建阶段的时间上限，单位秒，默认值为60，设置为0表示不限制。仅在compare功能开启时有效。|
-|--input-path|可选|对比文件所在的绝对目录，需输入基线文件和对比文件的目录，以逗号（全角半角逗号均可）分隔，仅在compare功能开启时有效，路径最大输入长度为4096。示例：--input-path=/home/projects/input1,/home/projects/input2。<br> 仅当使用内存对比功能时，需要设置此参数。<br> 旧参数名--input仍兼容使用，但已废弃，使用时会有弃用告警提示。|
+|--input-path, -i|可选|对比文件所在的绝对目录，需输入基线文件和对比文件的目录，以逗号（全角半角逗号均可）分隔，仅在compare功能开启时有效，路径最大输入长度为4096。示例：--input-path=/home/projects/input1,/home/projects/input2。<br> 仅当使用内存对比功能时，需要设置此参数。<br> 旧参数名--input仍兼容使用，但已废弃，使用时会有弃用告警提示。|
 |--pid, -p|可选|进程外控制通道附加模式：附加到已运行的目标进程（PID），进入交互式控制会话（支持tab补全），可下发启停、巡检、配置查看/修改等控制字。与--compare、直接启动命令互斥，不可同时使用。具体说明参见[进程外控制通道（动态附加）功能介绍](#进程外控制通道动态附加功能介绍)。|
 |--command, -c|可选|与--pid配合使用，单发一条控制字后退出，适合脚本化场景。示例：`msmemscope --pid 12345 --command "display memory summary"`。|
 
@@ -244,8 +232,9 @@ msmemscope.stop()  # 退出采集
 > - 当--analysis参数取值包含oom时，会自动联动开启alloc和free事件采集（仅影响采集行为，不影响--events参数的落盘配置）。OOM数据仅采集OOM发生时刻前后未释放的记录，不影响正常的malloc/free热路径性能。
 > - 当--device参数包含cpu时，CPU内存事件（Event Type为HOST）会落盘到device_cpu/目录。CPU内存事件仅落盘，不参与泄漏分析、低效内存识别、内存拆解、OOM分析等任何分析项。offload锁页内存与CPU tensor数据内存统一为HOST类型，通过Attr中pinned:true或total字段区分。CPU tensor采集依赖Python钩子，仅在start()后生效（命令行方式在NPU初始化后生效），start()前已存在的CPU tensor不在采集范围内。CPU tensor数据内存目前仅支持采集`torch.tensor`、`Tensor.to("cpu")`、`Tensor.cpu()`等常见入口创建的张量。
 > - 当参数--level=kernel，且使用Hugging Face的tokenizers库时，可能会遇到“当前发生进程fork，并行被禁用”的告警提示。这个告警信息本身不会影响功能，可以选择忽略。如果希望避免这类告警，可执行export TOKENIZERS\_PARALLELISM=false来关闭并行的行为。
-> - 当--collect-mode=deferred，且使用Python接口进行采集数据时，内存分析功能不可用，内存块监测、拆解和低效内存识别功能只对采集范围内的数据可用。
-> - MindStudio Insight工具仅支持展示db格式的内存数据文件，基本操作请参见[MindStudio Insight基础操作](https://gitcode.com/Ascend/msinsight/blob/master/docs/zh/user_guide/basic_operations.md)。
+> - 当--collect-mode=deferred，且使用Python接口进行数据采集时，内存分析功能不可用，内存块监测、拆解和低效内存识别功能只对采集范围内的数据可用。
+> - MindStudio Insight工具仅支持展示db格式的内存数据文件，基本操作请参见[MindStudio Insight基础操作](https://gitcode.com/Ascend/msinsight/blob/26.3.0/docs/zh/user_guide/basic_operations.md)。
+> - Host 堆泄漏检测专有参数详情请参见[host堆内存泄漏检测-参数说明](./memory_analysis.md#参数说明)。
 
 ### 输出说明
 

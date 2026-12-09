@@ -63,14 +63,18 @@ msMemScope 工具提供内存采集、内存分析两大功能。
     </tr>
     <!-- 内存分析 -->
     <tr>
-      <td rowspan="5">
+      <td rowspan="6">
         <a href="./docs/zh/user_guide/memory_analysis.md">内存分析</a>
       </td>
-      <td rowspan="5">
-        msMemScope 工具基于采集的内存数据，提供泄漏、对比、监测、拆解、低效内存识别五项分析能力，帮助开发者快速诊断和优化内存问题。
+      <td rowspan="6">
+        msMemScope 工具基于采集的内存数据，提供泄漏、Host堆内存泄漏检测、对比、监测、拆解、低效内存识别六项分析能力，帮助开发者快速诊断和优化内存问题。
       </td>
       <td>内存泄漏分析</td>
       <td>针对内存长时间未释放和内存泄漏等问题，需要进行内存分析时，msMemScope 工具提供内存泄漏分析和Kernel Launch粒度的内存变化分析功能，进行告警定位与分析。</td>
+    </tr>
+    <tr>
+      <td>Host堆内存泄漏检测</td>
+      <td>针对训练与推理过程中宿主侧进程堆内存长时间未释放导致的内存增长问题，msMemScope工具对检测区间内申请且未释放的Host堆内存块按调用栈聚合分析，默认输出泄漏概览报告，event 模式额外输出逐块明细，实现Host堆内存泄漏的定位与分析。</td>
     </tr>
     <tr>
       <td>内存对比分析</td>

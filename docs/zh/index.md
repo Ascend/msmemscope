@@ -2,9 +2,13 @@
 
 ## 🌟 最新动态
 
-- **[2026.2.02]** 🎉 **MindStudio Memscope 26.0.0-alpha.1版本上线！** 支持**Python API采集**方式使用、支持Ascend for PyTorch框架下**采集内存快照**、支持**识别显存页表属性**并进行落盘、支持获取Driver新增的显存分配接口。
+- **[2026.04.29]**：MindStudio MemScope 26.0.0版本上线！支持OOM场景采集内存快照。
 
-- [2025.12.30]：MindStudio Memscope项目首次上线。
+- **[2026.04.08]**：MindStudio MemScope 26.0.beta.1版本上线！显存占用一键拆解功能新增支持vLLM、MindSpeed场景。
+
+- **[2026.02.01]**: **MindStudio MemScope 26.0.0-alpha.1版本上线！** 支持**Python API采集**方式使用、支持Ascend for PyTorch框架下**采集内存快照**、支持**识别显存页表属性**并进行落盘、支持获取Driver新增的显存分配接口。
+
+- **[2025.12.30]**：MindStudio MemScope项目首次上线。
 
 ## 🌏 简介
 
@@ -45,10 +49,10 @@ msMemScope工具提供内存采集、内存分析两大功能。
         内存分析
       </td>
       <td rowspan="6">
-        msMemScope工具基于采集的内存数据，提供泄漏、对比、监测、拆解、低效内存识别五项分析能力，帮助开发者快速诊断和优化内存问题。
+        msMemScope工具基于采集的内存数据，提供泄漏、对比、监测、拆解、低效内存识别六项分析能力，帮助开发者快速诊断和优化内存问题。
       </td>
       <td>内存泄漏分析</td>
-      <td>针对内存长时间未释放和内存泄漏等问题，需要进行内存分析时，msMemScope工具提供内存泄漏分析和kernelLaunch粒度的内存变化分析功能，进行告警定位与分析。</td>
+      <td>针对内存长时间未释放和内存泄漏等问题，需要进行内存分析时，msMemScope工具提供内存泄漏分析和Kernel Launch粒度的内存变化分析功能，进行告警定位与分析。</td>
     </tr>
     <tr>
       <td>Host堆内存泄漏检测</td>
