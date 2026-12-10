@@ -380,6 +380,24 @@ class TestCalculateTensorSize(_AtenTestCase):
     def test_object_without_shape_returns_zero(self):
         self.assertEqual(_mod.calculate_tensor_size(object()), 0)
 
+    def test_wrapper_subclass_uses_underlying_storage(self):
+        # HiFloat8 风格 wrapper: 对外 itemsize 跟随名义 dtype, 真实数据在 _data
+        class Wrapper:
+            shape = (1024,)
+            itemsize = 4
+            _data = torch.zeros(1024, dtype=torch.uint8)
+
+        self.assertEqual(_mod.calculate_tensor_size(Wrapper()), 1024)
+
+    def test_wrapper_with_non_tensor_data_falls_back(self):
+        # _data 不是 Tensor 时回退原逻辑, 不误当底层存储
+        class Wrapper:
+            shape = (10,)
+            itemsize = 4
+            _data = object()
+
+        self.assertEqual(_mod.calculate_tensor_size(Wrapper()), 40)
+
 
 class TestZipArguments(_AtenTestCase):
     """zip_arguments: schema 参数与 args/kwargs 按名配对"""
