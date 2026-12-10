@@ -74,7 +74,8 @@ def _load_module():
 
 
 _mod = _load_module()
-_FakeTensor = sys.modules["torch"].Tensor
+_TORCH_FAKE = sys.modules["torch"]  # 本文件注入的 fake torch(discover 单进程模式下可能被后导入文件替换)
+_FakeTensor = _TORCH_FAKE.Tensor
 _hijacker = sys.modules["msmemscope.hijacker.hijack_utility"].hijacker
 _release = sys.modules["msmemscope.hijacker.hijack_utility"].release
 _report = sys.modules["msmemscope._msmemscope"]._report_cpu_tensor
@@ -98,6 +99,11 @@ def _npu_tensor():
 
 class TestCpuTensorCollection(unittest.TestCase):
     def setUp(self):
+        # discover 单进程模式下, 后导入的测试文件(如 test_optimizer_step_hook)会在
+        # import 期替换 sys.modules["torch"]; 被测源码 _torch() 是调用期惰性 import,
+        # 此处把 torch 钉回本文件注入的 fake, 保证 isinstance/属性语义成立
+        self._saved_torch = sys.modules.get("torch")
+        sys.modules["torch"] = _TORCH_FAKE
         _mod._cpu_blocks.clear()
         _mod._handlers.clear()
         _mod._pending_enable = False
@@ -110,6 +116,13 @@ class TestCpuTensorCollection(unittest.TestCase):
         _hijacker.side_effect = None
         _release.reset_mock()
         _release.side_effect = None
+
+    def tearDown(self):
+        # 恢复 setUp 前的 torch 现场(逐文件子进程模式下为同一个对象, 无实际变化)
+        if self._saved_torch is not None:
+            sys.modules["torch"] = self._saved_torch
+        else:
+            sys.modules.pop("torch", None)
 
     # --- enable / disable ---
 

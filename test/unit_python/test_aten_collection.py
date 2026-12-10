@@ -30,7 +30,10 @@ _msmemscope, 不能直接 import: 参照 analyzer_loader / test_cpu_tensor_colle
 3. 低版本加载: 注入 __version__="2.2.0" 的完整 fake torch(保留真实
    numpy/packaging), 覆盖 "Pytorch < 2.3 不支持 aten collection" 分支。
 后两次加载结束在 finally 中恢复 sys.modules 现场, 避免污染其它用例;
-每次加载前先清理 sys.modules 中 msmemscope* 相关键。
+每次加载前先清理 sys.modules 中 msmemscope* 相关键, 但清理前会快照
+既有条目并在 restore 时原样写回——单进程 unittest discover 模式下,
+其它测试文件(如 test_describe)import 期注入的 msmemscope* mock 不会被
+破坏; 主加载完成后同样恢复现场(被测模块以文件级引用存活)。
 """
 
 import contextlib
@@ -49,7 +52,12 @@ _SRC = Path(__file__).resolve().parents[2] / "python" / "msmemscope"
 
 
 def _purge_msmemscope_modules():
-    """清理 sys.modules 中 msmemscope* 相关键, 避免多次加载互相串扰"""
+    """清理 sys.modules 中 msmemscope* 相关键, 避免多次加载互相串扰
+
+    只负责删键, 不负责恢复; 调用方(_load_aten_collection)会先快照
+    既有的 msmemscope* 条目并在 restore 时原样写回, 因此本函数不会
+    永久破坏同进程其它测试文件 import 期注入的 mock。
+    """
     for key in [k for k in sys.modules if k == "msmemscope" or k.startswith("msmemscope.")]:
         del sys.modules[key]
 
@@ -113,8 +121,17 @@ def _load_aten_collection(fake_torch_version=None, poison_fake_tensor=False):
     - poison_fake_tensor: 预置 sys.modules["torch._subclasses.fake_tensor"]=None,
       使模块内 from import 抛 ImportError, 走 FakeTensor/FunctionalTensor 回退;
     - marks: fake mstx.mark(msg, stream) 的调用记录列表;
-    - restore: 恢复 sys.modules 现场(含 msmemscope* 键清理)。
+    - restore: 恢复 sys.modules 现场——删除本次加载注入的键(mstx/torch*/
+      msmemscope*), 并把快照的原有条目原样写回。
     """
+    # 先快照既有的 msmemscope* 条目: 单进程 discover 模式下它们可能是其它
+    # 测试文件 import 期注入的 mock(如 test_describe 的 msmemscope._msmemscope),
+    # purge 只清键, restore 时必须写回, 否则会破坏后续执行的测试文件。
+    ms_snapshot = {
+        key: sys.modules[key]
+        for key in list(sys.modules)
+        if key == "msmemscope" or key.startswith("msmemscope.")
+    }
     _purge_msmemscope_modules()
     # 快照本函数可能触碰的所有键(fake mstx / torch 模块树), restore 时原样写回
     snapshot = {
@@ -137,6 +154,11 @@ def _load_aten_collection(fake_torch_version=None, poison_fake_tensor=False):
         for key in [k for k in list(sys.modules) if k == "torch" or k.startswith("torch.")]:
             sys.modules.pop(key, None)
         _install_fake_torch(fake_torch_version)
+    else:
+        # 单进程 discover 模式下, 先于本用例 import 的测试文件可能已把 fake torch
+        # 塞进 sys.modules(其 __version__ 等属性不全); 钉回文件级引用的真实 torch,
+        # 保证被测模块加载期的 torch 属性/子模块可用。restore 时仍写回快照原值。
+        sys.modules["torch"] = torch
 
     pkg = _get_or_create_module("msmemscope")
     pkg.__path__ = [str(_SRC)]
@@ -146,20 +168,35 @@ def _load_aten_collection(fake_torch_version=None, poison_fake_tensor=False):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
 
-    def restore():
-        # 删除加载期间注入但快照中不存在的键, 再把快照原样写回
-        for key in [k for k in list(sys.modules)
-                    if k in ("mstx", "torch") or k.startswith("torch.")]:
-            if key not in snapshot:
-                del sys.modules[key]
-        sys.modules.update(snapshot)
+    def restore(restore_torch=True):
+        # 删除加载期间注入但快照中不存在的键, 再把快照原样写回。
+        # restore_torch=False 供主加载使用: 主加载只毒化/替换 mstx 与
+        # msmemscope*, 其加载期真实注册的 torch.* 子模块(torch._subclasses
+        # 等)与普通 import 无异, 保留可让后续用例的 from import 命中同一缓存。
+        if restore_torch:
+            for key in [k for k in list(sys.modules)
+                        if k in ("mstx", "torch") or k.startswith("torch.")]:
+                if key not in snapshot:
+                    del sys.modules[key]
+            sys.modules.update(snapshot)
+        else:
+            if "mstx" in snapshot:
+                sys.modules["mstx"] = snapshot["mstx"]
+            else:
+                sys.modules.pop("mstx", None)
+        # msmemscope* 现场恢复: 只影响本次加载注册的键, 其它测试文件
+        # import 期注入的 mock 原样写回(单进程 discover 兼容)
         _purge_msmemscope_modules()
+        sys.modules.update(ms_snapshot)
 
     return module, marks, restore
 
 
 # 主加载: fake mstx + 真实 torch(容器/服务器环境可用)
-_mod, _MARKS, _ = _load_aten_collection()
+_mod, _MARKS, _restore_main_load = _load_aten_collection()
+# import 期不留 sys.modules 副作用(被测模块/记录列表以文件级引用存活):
+# 写回 msmemscope* 现场并移除 fake mstx; discover 单进程模式下不污染其它文件
+_restore_main_load(restore_torch=False)
 
 
 # ---------------------------------------------------------------------------
@@ -262,6 +299,7 @@ class TestModuleLoad(_AtenTestCase):
     def test_fake_tensor_import_fallback(self):
         # 毒化 torch._subclasses.fake_tensor -> from import 抛 ImportError 走回退
         original = sys.modules.get("torch._subclasses.fake_tensor")
+        original_torch = sys.modules.get("torch")
         module, marks, restore = _load_aten_collection(poison_fake_tensor=True)
         try:
             self.assertTrue(module.is_version_support)
@@ -274,12 +312,14 @@ class TestModuleLoad(_AtenTestCase):
             self.assertEqual(marks, [])
         finally:
             restore()
-        # sys.modules 现场恢复: 原模块对象归位
+        # sys.modules 现场恢复: 原模块对象归位(torch 用调用前快照比对,
+        # discover 单进程模式下可能是其它文件注入的 fake torch)
         self.assertIs(sys.modules.get("torch._subclasses.fake_tensor"), original)
-        self.assertIs(sys.modules["torch"], torch)
+        self.assertIs(sys.modules.get("torch"), original_torch)
 
     def test_low_torch_version_fallback(self):
         # __version__="2.2.0" 的 fake torch -> 打印版本告警, 不支持 aten collection
+        original_torch = sys.modules.get("torch")
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             module, marks, restore = _load_aten_collection(fake_torch_version="2.2.0")
@@ -300,7 +340,8 @@ class TestModuleLoad(_AtenTestCase):
             self.assertEqual(marks, [])
         finally:
             restore()
-        self.assertIs(sys.modules["torch"], torch)
+        # torch 现场恢复(快照比对, 兼容 discover 单进程模式下的 fake torch)
+        self.assertIs(sys.modules.get("torch"), original_torch)
 
 
 class TestIsNpuTensor(_AtenTestCase):
