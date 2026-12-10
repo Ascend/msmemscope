@@ -74,6 +74,25 @@ class FakeModule:
             yield name, module
 
 
+class NonWeakrefFakeTensor:
+    """模拟不支持弱引用的张量: __slots__ 未声明 __weakref__, 仅提供 data_ptr"""
+
+    __slots__ = ("_addr",)
+
+    def __init__(self, addr):
+        self._addr = addr
+
+    def data_ptr(self):
+        return self._addr
+
+
+class FakeOptimizer:
+    """模拟优化器: 普通类以支持弱引用(register/get_seen 需要), state 为 dict"""
+
+    def __init__(self, state=None):
+        self.state = state if state is not None else {}
+
+
 def _get_or_create_module(name):
     """获取或创建 mock 模块(与其他测试文件共存,避免互相覆盖 sys.modules)"""
     mod = sys.modules.get(name)
@@ -493,6 +512,431 @@ class TestVerlTaggers(unittest.TestCase):
         gc.collect()
         self.assertIsNone(reference())
         self.assertEqual(_mod._VERL_ROLES._entries, {})
+
+
+# ---------------------------------------------------------------------------
+# 补充覆盖: 边界路径与 VERL 全量 hook
+# ---------------------------------------------------------------------------
+
+
+class TestTensorAddrEdgeCases(unittest.TestCase):
+    """地址提取边界: data_ptr 异常/无效地址跳过"""
+
+    def setUp(self):
+        _mod._describer.reset_mock()
+
+    def test_data_ptr_exception_returns_none(self):
+        class Boom:
+            def data_ptr(self):
+                raise RuntimeError("boom")
+
+        self.assertIsNone(_mod._tensor_addr(Boom()))
+
+    def test_describe_tensor_addr_skips_invalid_address(self):
+        class Boom:
+            def data_ptr(self):
+                raise RuntimeError("boom")
+
+        seen = set()
+        _mod._describe_tensor_addr(FakeTensor(0), _mod._VLLM_WEIGHTS, seen)  # addr=0 → 无效
+        _mod._describe_tensor_addr(object(), _mod._VLLM_WEIGHTS, seen)  # 无 data_ptr
+        _mod._describe_tensor_addr(Boom(), _mod._VLLM_WEIGHTS, seen)  # data_ptr 异常
+        _mod._describer.describe_addr.assert_not_called()
+
+
+class TestTagKvCacheEdgeCases(unittest.TestCase):
+    """KV Cache 直标边界: 层遍历异常告警与无 spec 组跳过"""
+
+    def setUp(self):
+        _mod._describer.reset_mock()
+
+    def test_layer_iteration_exception_warns(self):
+        class BoomDict(dict):
+            def items(self):
+                raise RuntimeError("boom")
+
+        runner = MagicMock()
+        runner.kv_cache_config = _kv_config([])
+        with redirect_stdout(io.StringIO()) as buffer:
+            _T.tag_kv_cache(BoomDict(layer=FakeTensor(0xA000)), runner)
+        self.assertIn("failed to tag vllm kv_cache addresses", buffer.getvalue())
+        _mod._describer.describe_addr.assert_not_called()
+
+    def test_group_without_spec_is_skipped(self):
+        runner = MagicMock()
+        runner.configure_mock(_get_layer_kv_cache_specs=None)
+        runner.kv_cache_config = _kv_config([
+            _attn_group(["layer.0"], None),  # spec 缺失的组被跳过
+            _attn_group(["layer.1"], _spec("AttentionSpec")),
+        ])
+        specs = _T._get_layer_specs(runner, runner.kv_cache_config)
+        self.assertEqual(set(specs), {"layer.1"})
+        self.assertEqual(type(specs["layer.1"]).__name__, "AttentionSpec")
+
+
+class TestVerlIterators(unittest.TestCase):
+    """VERL 迭代器族: 容器展开/嵌套递归/循环引用去重"""
+
+    def test_iter_modules_none_and_nested_containers(self):
+        self.assertEqual(list(_mod._iter_modules(None)), [])
+        first, second, third = FakeModule(), FakeModule(), FakeModule()
+        # 嵌套 list/tuple 递归展开, None 项被过滤
+        self.assertEqual(
+            list(_mod._iter_modules([first, (second, None), [third]])),
+            [first, second, third],
+        )
+
+    def test_iter_module_tensors_dedupes_repeated_modules(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        # 同一模块重复出现: visited 去重, 仅遍历一次
+        tensors = list(_mod._iter_module_tensors([module, module]))
+        self.assertEqual([t.data_ptr() for t in tensors], [0x1100])
+
+    def test_iter_module_tensors_flat_param_and_wrapped_module(self):
+        flat = FakeTensor(0x2100)
+        inner_param = FakeTensor(0x2200)
+        inner = SimpleNamespace(
+            named_parameters=lambda: iter([("inner", inner_param)]),
+            named_buffers=lambda: iter([]),
+        )
+        outer = SimpleNamespace(
+            named_parameters=lambda: iter([]),
+            named_buffers=lambda: iter([]),
+            _flat_param=flat,  # FSDP flat 参数直出
+            _fsdp_wrapped_module=inner,  # 包裹模块递归展开
+        )
+        tensors = list(_mod._iter_module_tensors(outer))
+        self.assertEqual([t.data_ptr() for t in tensors], [0x2100, 0x2200])
+
+    def test_iter_tensor_values_containers_cycles_and_dedupe(self):
+        first, second = FakeTensor(0x3100), FakeTensor(0x3200)
+        shared = [first]
+        # shared 第二次命中 visited 直接返回; list/tuple 分支展开
+        tensors = list(_mod._iter_tensor_values({"a": shared, "b": shared, "c": [second]}))
+        self.assertEqual([t.data_ptr() for t in tensors], [0x3100, 0x3200])
+        # 循环引用不爆栈
+        cycle = []
+        cycle.append(cycle)
+        self.assertEqual(list(_mod._iter_tensor_values(cycle)), [])
+
+    def test_iter_optimizer_state_tensors_chained_and_dedupe(self):
+        exp_avg = FakeTensor(0x3300)
+        inner = SimpleNamespace(state={"p": {"exp_avg": exp_avg}})
+        # chained_optimizers 展开, 重复内层优化器被 visited 去重
+        optimizer = SimpleNamespace(state={}, chained_optimizers=[inner, inner])
+        tensors = list(_mod._iter_optimizer_state_tensors(optimizer))
+        self.assertEqual([t.data_ptr() for t in tensors], [0x3300])
+        self.assertEqual(list(_mod._iter_optimizer_state_tensors(None)), [])
+
+
+class TestVerlHelpers(unittest.TestCase):
+    """VERL 辅助函数: 配置读取/角色推断/注册表/状态缓存/告警去重"""
+
+    def setUp(self):
+        _mod._describer.reset_mock()
+        _mod._VERL_ROLES._entries.clear()
+        _mod._TRAINING_STATE_CACHE._entries.clear()
+        _mod._VERL_WARNED.clear()
+
+    @staticmethod
+    def _labels(role, memory_type):
+        return [("verl", _mod.COMPONENT), (role, _mod.PROCESS), (memory_type, _mod.DETAIL_1)]
+
+    def test_config_value_mapping_and_attribute(self):
+        self.assertEqual(_mod._config_value({"model_type": "value_model"}, "model_type"), "value_model")
+        self.assertEqual(_mod._config_value({"known": 1}, "unknown", "fallback"), "fallback")
+        self.assertEqual(_mod._config_value(SimpleNamespace(flag=7), "flag"), 7)
+
+    def test_infer_engine_worker_role_optimizer_config(self):
+        # optimizer_config 缺失 → 无法推断
+        missing_config = SimpleNamespace(model_type="language_model", engine_config=SimpleNamespace())
+        self.assertIsNone(_mod._infer_engine_worker_role(SimpleNamespace(config=missing_config)))
+        # optimizer_config=None 且非 forward_only → ref
+        none_config = SimpleNamespace(
+            model_type="language_model", optimizer_config=None, engine_config=SimpleNamespace()
+        )
+        self.assertEqual(_mod._infer_engine_worker_role(SimpleNamespace(config=none_config)), "ref")
+
+    def test_infer_engine_worker_role_mapping_config(self):
+        worker = SimpleNamespace(
+            config={"model_type": "value_model", "optimizer_config": {}, "engine_config": {}}
+        )
+        self.assertEqual(_mod._infer_engine_worker_role(worker), "critic")
+
+    def test_infer_engine_role_variants(self):
+        self.assertIsNone(_mod._infer_engine_role(None))
+
+        class CriticEngine:
+            pass
+
+        # 类名含 critic → critic
+        self.assertEqual(_mod._infer_engine_role(CriticEngine()), "critic")
+        # forward_only → ref
+        engine = SimpleNamespace(module=FakeModule(), engine_config=SimpleNamespace(forward_only=True))
+        self.assertEqual(_mod._infer_engine_role(engine), "ref")
+
+    def test_iter_registry_objects_mapping(self):
+        module = FakeModule()
+        # Mapping 容器按 values 递归展开
+        self.assertEqual(
+            list(_mod._iter_registry_objects({"a": module, "b": [module]})),
+            [module, module],
+        )
+        _mod._VERL_ROLES.register({"worker": module}, "actor")
+        self.assertEqual(_mod._VERL_ROLES.lookup({"worker": module}), "actor")
+
+    def test_registry_lookup_skips_none_items(self):
+        module = FakeModule()
+        _mod._VERL_ROLES.register(module, "actor")
+        self.assertEqual(_mod._VERL_ROLES.lookup([module, None]), "actor")
+        self.assertIsNone(_mod._VERL_ROLES.lookup([None]))
+
+    def test_training_state_cache_prune_and_force_clear(self):
+        cache = _mod._TRAINING_STATE_CACHE
+        module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        seen = cache.get_seen(module, None, "actor")
+        seen.should_describe(FakeTensor(0x1100), 0x1100)
+        self.assertIn(0x1100, seen._entries)
+        # force=True 命中缓存条目并清空
+        forced = cache.get_seen(module, None, "actor", force=True)
+        self.assertIs(forced, seen)
+        self.assertEqual(seen._entries, {})
+
+        # 弱引用失效的条目由 _prune 清理
+        dead = FakeModule()
+        cache.get_seen(dead, None, "actor")
+        key = ("actor", (id(dead),))
+        self.assertIn(key, cache._entries)
+        del dead
+        gc.collect()
+        cache._prune()
+        self.assertNotIn(key, cache._entries)
+
+    def test_training_state_seen_non_weakref_tensor_and_clear(self):
+        seen = _mod._TrainingStateSeen()
+        tensor = NonWeakrefFakeTensor(0x2100)
+        # 不支持弱引用的张量: 登记为 (id, None)
+        self.assertTrue(seen.should_describe(tensor, 0x2100))
+        self.assertEqual(seen._entries[0x2100], (id(tensor), None))
+        seen.begin_update()
+        self.assertFalse(seen.should_describe(tensor, 0x2100))
+        # clear 后可重新登记
+        seen.clear()
+        self.assertEqual(seen._entries, {})
+        self.assertEqual(seen._updated_addresses, set())
+        self.assertTrue(seen.should_describe(FakeTensor(0x2100), 0x2100))
+
+    def test_legacy_actor_state_prefer_actor_attrs(self):
+        fsdp_module = FakeModule()
+        fsdp_optimizer = object()
+        # 无 actor: 直接返回 worker 的 FSDP 属性
+        worker = SimpleNamespace(actor_module_fsdp=fsdp_module, actor_optimizer=fsdp_optimizer)
+        self.assertEqual(_mod._legacy_actor_state(worker), (fsdp_module, fsdp_optimizer))
+        # 有 actor: actor 属性优先, actor 缺失的属性回退 worker 属性
+        actor_module = FakeModule()
+        worker = SimpleNamespace(
+            actor=SimpleNamespace(actor_module=actor_module, actor_optimizer=None),
+            actor_module_fsdp=fsdp_module,
+            actor_optimizer=fsdp_optimizer,
+        )
+        self.assertEqual(_mod._legacy_actor_state(worker), (actor_module, fsdp_optimizer))
+        # actor 属性齐全时全部取自 actor
+        actor_optimizer = object()
+        worker = SimpleNamespace(
+            actor=SimpleNamespace(actor_module=actor_module, actor_optimizer=actor_optimizer)
+        )
+        self.assertEqual(_mod._legacy_actor_state(worker), (actor_module, actor_optimizer))
+
+    def test_warn_once_dedupes(self):
+        with redirect_stdout(io.StringIO()) as buffer:
+            _mod._warn_once(("unit", "warn"), "first message")
+            _mod._warn_once(("unit", "warn"), "second message")
+        self.assertIn("first message", buffer.getvalue())
+        self.assertNotIn("second message", buffer.getvalue())
+
+    def test_first_arg_or_kwarg(self):
+        sentinel = object()
+        self.assertIs(
+            _mod._first_arg_or_kwarg((), {"optimizers": sentinel}, "optimizer", "optimizers"),
+            sentinel,
+        )
+        self.assertIs(_mod._first_arg_or_kwarg((sentinel,), {}, "optimizer", "optimizers"), sentinel)
+        self.assertIsNone(_mod._first_arg_or_kwarg((), {}, "optimizer"))
+
+    def test_engine_state_without_module_warns(self):
+        with redirect_stdout(io.StringIO()) as buffer:
+            self.assertEqual(_mod._engine_state(SimpleNamespace(optimizer=object())), (None, None))
+        self.assertIn("has no module attribute", buffer.getvalue())
+        module = FakeModule()
+        optimizer = object()
+        self.assertEqual(
+            _mod._engine_state(SimpleNamespace(module=module, optimizer=optimizer)),
+            (module, optimizer),
+        )
+
+    def test_describe_npu_tensors_default_seen(self):
+        # seen 缺省时内部新建去重集合, CPU 张量跳过
+        _mod._describe_npu_tensors(
+            [FakeTensor(0x1100), FakeTensor(0x1200, device="cpu")],
+            self._labels("actor", _mod._VERL_OPTIMIZER_STATE),
+        )
+        _mod._describer.describe_addr.assert_called_once_with(
+            0x1100, self._labels("actor", _mod._VERL_OPTIMIZER_STATE)
+        )
+
+
+class TestVerlTaggersHooks(unittest.TestCase):
+    """VERL hook 全量触发: critic/legacy worker/reward/optimizer/engine"""
+
+    def setUp(self):
+        _mod._describer.reset_mock()
+        _mod._VERL_ROLES._entries.clear()
+        _mod._TRAINING_STATE_CACHE._entries.clear()
+        _mod._VERL_WARNED.clear()
+
+    @staticmethod
+    def _labels(role, memory_type):
+        return [("verl", _mod.COMPONENT), (role, _mod.PROCESS), (memory_type, _mod.DETAIL_1)]
+
+    def test_tag_critic_init_and_step(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1300))])
+        optimizer = FakeOptimizer()
+        worker = SimpleNamespace(critic_module=module, critic_optimizer=optimizer)
+        _VT.tag_critic_init(None, worker)
+        _mod._describer.describe_addr.assert_called_once_with(0x1300, self._labels("critic", "weight"))
+        self.assertEqual(_mod._VERL_ROLES.lookup(module), "critic")
+        self.assertEqual(_mod._VERL_ROLES.lookup(optimizer), "critic")
+        # 步进: 状态未变化, 已标记地址不重打
+        _mod._describer.reset_mock()
+        _VT.tag_critic_step(None, worker)
+        _mod._describer.describe_addr.assert_not_called()
+
+    def test_tag_legacy_actor_worker_init_and_update(self):
+        actor_module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        actor_optimizer = FakeOptimizer()
+        actor = SimpleNamespace(actor_module=actor_module, actor_optimizer=actor_optimizer)
+        ref_module = FakeModule(params=[("weight", FakeTensor(0x1200))])
+        worker = SimpleNamespace(actor=actor, ref_module_fsdp=ref_module)
+        _VT.tag_legacy_actor_worker_init(None, worker)
+        calls = _mod._describer.describe_addr.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertIn(unittest.mock.call(0x1100, self._labels("actor", "weight")), calls)
+        self.assertIn(unittest.mock.call(0x1200, self._labels("ref", "weight")), calls)
+        self.assertEqual(_mod._VERL_ROLES.lookup(actor_module), "actor")
+        self.assertEqual(_mod._VERL_ROLES.lookup(ref_module), "ref")
+
+        # 更新: 无 actor 时回退 worker 的 FSDP 属性, 捕获权重+梯度
+        weight = FakeTensor(0x2100, grad=FakeTensor(0x2110))
+        worker = SimpleNamespace(actor_module_fsdp=FakeModule(params=[("weight", weight)]))
+        _mod._describer.reset_mock()
+        _VT.tag_legacy_actor_worker_update(None, worker)
+        calls = _mod._describer.describe_addr.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertIn(unittest.mock.call(0x2100, self._labels("actor", "weight")), calls)
+        self.assertIn(unittest.mock.call(0x2110, self._labels("actor", "gradient")), calls)
+
+    def test_tag_legacy_critic_worker_init_and_update(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1300))])
+        worker = SimpleNamespace(critic_module=module, critic_optimizer=None)
+        _VT.tag_legacy_critic_worker_init(None, worker)
+        _mod._describer.describe_addr.assert_called_once_with(0x1300, self._labels("critic", "weight"))
+        self.assertEqual(_mod._VERL_ROLES.lookup(module), "critic")
+        _mod._describer.reset_mock()
+        _VT.tag_legacy_critic_worker_update(None, worker)
+        _mod._describer.describe_addr.assert_not_called()
+
+    def test_tag_fsdp_reward_init(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1400))])
+        worker = SimpleNamespace(reward_module=module)  # 无 optimizer 属性
+        _VT.tag_fsdp_reward_init(None, worker)
+        _mod._describer.describe_addr.assert_called_once_with(0x1400, self._labels("rm", "weight"))
+        self.assertEqual(_mod._VERL_ROLES.lookup(module), "rm")
+
+    def test_tag_loaded_optimizer_registered_and_unregistered(self):
+        weight = FakeTensor(0x1100)
+        optimizer = FakeOptimizer(state={weight: {"exp_avg": FakeTensor(0x3100)}})
+        _mod._VERL_ROLES.register(optimizer, "actor")
+        # 已注册: 优化器状态张量打标(seen 缺省)
+        _VT.tag_loaded_optimizer(None, optimizer)
+        _mod._describer.describe_addr.assert_called_once_with(
+            0x3100, self._labels("actor", "optimizer_state")
+        )
+        # kwargs 形式(optimizer/optimizers)
+        _mod._describer.reset_mock()
+        _VT.tag_loaded_optimizer(None, optimizers=optimizer)
+        _mod._describer.describe_addr.assert_called_once_with(
+            0x3100, self._labels("actor", "optimizer_state")
+        )
+        # 未注册: 告警并跳过
+        _mod._describer.reset_mock()
+        with redirect_stdout(io.StringIO()) as buffer:
+            _VT.tag_loaded_optimizer(None, FakeOptimizer())
+        self.assertIn("skipping unregistered VERL optimizer", buffer.getvalue())
+        _mod._describer.describe_addr.assert_not_called()
+
+    def test_tag_megatron_reward_init_and_load(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1500))])
+        worker = SimpleNamespace(reward_model_module=module)
+        _VT.tag_megatron_reward_init(None, worker)
+        _mod._describer.describe_addr.assert_called_once_with(0x1500, self._labels("rm", "weight"))
+        self.assertEqual(_mod._VERL_ROLES.lookup(module), "rm")
+        # 加载: force 清空缓存后重新打标
+        _mod._describer.reset_mock()
+        _VT.tag_megatron_reward_load(None, worker)
+        _mod._describer.describe_addr.assert_called_once_with(0x1500, self._labels("rm", "weight"))
+
+    def test_tag_engine_actor_ref_init(self):
+        actor_module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        ref_module = FakeModule(params=[("weight", FakeTensor(0x1200))])
+        worker = SimpleNamespace(
+            actor=SimpleNamespace(engine=SimpleNamespace(module=actor_module, optimizer=None)),
+            ref=SimpleNamespace(engine=SimpleNamespace(module=ref_module, optimizer=None)),
+        )
+        _VT.tag_engine_actor_ref_init(None, worker)
+        calls = _mod._describer.describe_addr.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertIn(unittest.mock.call(0x1100, self._labels("actor", "weight")), calls)
+        self.assertIn(unittest.mock.call(0x1200, self._labels("ref", "weight")), calls)
+        self.assertEqual(_mod._VERL_ROLES.lookup(actor_module), "actor")
+        self.assertEqual(_mod._VERL_ROLES.lookup(ref_module), "ref")
+        # worker 缺 actor/ref 引擎或缺 args 时静默跳过
+        _VT.tag_engine_actor_ref_init(None, SimpleNamespace())
+        _VT.tag_engine_actor_ref_init(None)
+        self.assertEqual(_mod._describer.describe_addr.call_count, 2)
+
+    def test_tag_engine_context_enter(self):
+        module = FakeModule(params=[("weight", FakeTensor(0x1100))])
+        _mod._VERL_ROLES.register(module, "actor")
+        _VT.tag_engine_context_enter(
+            None, SimpleNamespace(engine=SimpleNamespace(module=module, optimizer=None))
+        )
+        _mod._describer.describe_addr.assert_called_once_with(0x1100, self._labels("actor", "weight"))
+
+        # 类名含 critic 的引擎: 推断 critic; 无 module 属性 → 告警跳过
+        class CriticEngine:
+            pass
+
+        _mod._describer.reset_mock()
+        with redirect_stdout(io.StringIO()) as buffer:
+            _VT.tag_engine_context_enter(None, SimpleNamespace(engine=CriticEngine()))
+        self.assertIn("has no module attribute", buffer.getvalue())
+        _mod._describer.describe_addr.assert_not_called()
+
+        # forward_only 引擎 → ref
+        _mod._describer.reset_mock()
+        ref_module = FakeModule(params=[("weight", FakeTensor(0x1600))])
+        engine = SimpleNamespace(
+            module=ref_module,
+            optimizer=None,
+            engine_config=SimpleNamespace(forward_only=True),
+        )
+        _VT.tag_engine_context_enter(None, SimpleNamespace(engine=engine))
+        _mod._describer.describe_addr.assert_called_once_with(0x1600, self._labels("ref", "weight"))
+
+        # 引擎缺省/上下文为空: 角色推断为 None, 静默跳过
+        _VT.tag_engine_context_enter(None, SimpleNamespace(engine=None))
+        _VT.tag_engine_context_enter(None)
+        self.assertEqual(_mod._describer.describe_addr.call_count, 1)
 
 
 if __name__ == "__main__":

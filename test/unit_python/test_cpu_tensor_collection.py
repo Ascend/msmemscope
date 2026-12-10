@@ -74,7 +74,8 @@ def _load_module():
 
 
 _mod = _load_module()
-_FakeTensor = sys.modules["torch"].Tensor
+_TORCH_FAKE = sys.modules["torch"]  # 本文件注入的 fake torch(discover 单进程模式下可能被后导入文件替换)
+_FakeTensor = _TORCH_FAKE.Tensor
 _hijacker = sys.modules["msmemscope.hijacker.hijack_utility"].hijacker
 _release = sys.modules["msmemscope.hijacker.hijack_utility"].release
 _report = sys.modules["msmemscope._msmemscope"]._report_cpu_tensor
@@ -98,28 +99,49 @@ def _npu_tensor():
 
 class TestCpuTensorCollection(unittest.TestCase):
     def setUp(self):
+        # discover 单进程模式下, 后导入的测试文件(如 test_optimizer_step_hook)会在
+        # import 期替换 sys.modules["torch"]; 被测源码 _torch() 是调用期惰性 import,
+        # 此处把 torch 钉回本文件注入的 fake, 保证 isinstance/属性语义成立
+        self._saved_torch = sys.modules.get("torch")
+        sys.modules["torch"] = _TORCH_FAKE
         _mod._cpu_blocks.clear()
         _mod._handlers.clear()
+        _mod._pending_enable = False
+        _mod._torch_npu_hook = None
+        sys.modules.pop("torch_npu", None)  # 清理上个用例注入的假 torch_npu
         _report.reset_mock()
         _report.side_effect = None
         _report.return_value = True
         _hijacker.reset_mock()
+        _hijacker.side_effect = None
         _release.reset_mock()
+        _release.side_effect = None
+
+    def tearDown(self):
+        # 恢复 setUp 前的 torch 现场(逐文件子进程模式下为同一个对象, 无实际变化)
+        if self._saved_torch is not None:
+            sys.modules["torch"] = self._saved_torch
+        else:
+            sys.modules.pop("torch", None)
 
     # --- enable / disable ---
 
     def test_enable_disable(self):
-        _mod.enable_cpu_tensor_collect()
-        self.assertEqual(len(_mod._handlers), 3)
-        self.assertEqual(_hijacker.call_count, 3)
-        # idempotent
-        _mod.enable_cpu_tensor_collect()
-        self.assertEqual(_hijacker.call_count, 3)
+        # npu 就绪(mock): enable 立即注册, 不走 1s 延迟线程
+        with patch.object(_mod, "_npu_initialized", return_value=True):
+            expected = 3 + len(_mod._CPU_TENSOR_FACTORIES)
+            _mod.enable_cpu_tensor_collect()
+            self.assertEqual(len(_mod._handlers), expected)
+            self.assertEqual(_hijacker.call_count, expected)
+            self.assertFalse(_mod._pending_enable)
+            # idempotent: 已注册早退
+            _mod.enable_cpu_tensor_collect()
+            self.assertEqual(_hijacker.call_count, expected)
 
         _mod.disable_cpu_tensor_collect()
         self.assertEqual(len(_mod._handlers), 0)
         self.assertEqual(len(_mod._cpu_blocks), 0)
-        self.assertEqual(_release.call_count, 3)
+        self.assertEqual(_release.call_count, 3 + len(_mod._CPU_TENSOR_FACTORIES))
 
     # --- _is_cpu_tensor ---
 
@@ -175,6 +197,194 @@ class TestCpuTensorCollection(unittest.TestCase):
         _report.side_effect = RuntimeError("boom")
         t = _cpu_tensor(ptr=0x5000, nbytes=1024)
         self.assertIs(_mod._on_cpu_tensor_created(t), t)
+
+    def test_on_storage_freed_report_failure_warns(self):
+        # FREE 上报抛异常 -> 仅打印 Warning, 不抛出; 块仍被移除
+        _mod._on_cpu_tensor_created(_cpu_tensor(ptr=0x7000, nbytes=64))
+        _report.reset_mock()
+        _report.side_effect = RuntimeError("boom")
+        _mod._on_storage_freed(0x7000)
+        self.assertNotIn(0x7000, _mod._cpu_blocks)
+        _report.assert_called_once_with(0x7000, 64, False, "")
+
+    def test_torch_imported_exception_returns_false(self):
+        # 模块探测过程抛异常 -> 返回 False 而不是向上传播
+        self.assertIn("torch", sys.modules)
+        with patch.object(_mod, "_module_importing", side_effect=RuntimeError("boom")):
+            self.assertFalse(_mod._torch_imported())
+
+    def test_npu_initialized_exception_returns_false(self):
+        with patch.object(_mod, "_torch_imported", side_effect=RuntimeError("boom")):
+            self.assertFalse(_mod._npu_initialized())
+
+    # --- _on_torch_npu_imported ---
+
+    def test_on_torch_npu_imported_registers(self):
+        # torch_npu 导入完成回调: 直接注册全部 hook
+        _mod._on_torch_npu_imported(None)
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
+        self.assertFalse(_mod._pending_enable)
+
+    # --- _install_torch_npu_hook ---
+
+    def test_install_torch_npu_hook_already_installed(self):
+        _mod._torch_npu_hook = "existing_hook"
+        _mod._install_torch_npu_hook()  # 已安装: 幂等早退
+        self.assertEqual(_mod._torch_npu_hook, "existing_hook")
+        _hijacker.assert_not_called()
+
+    def test_install_torch_npu_hook_skips_mid_import(self):
+        # torch_npu 正在导入(__spec__._initializing=True): 不装 hook, 交给轮询线程
+        fake_npu = types.ModuleType("torch_npu")
+        fake_npu.__spec__ = types.SimpleNamespace(_initializing=True)
+        sys.modules["torch_npu"] = fake_npu
+        self.addCleanup(sys.modules.pop, "torch_npu", None)
+        _mod._install_torch_npu_hook()
+        self.assertIsNone(_mod._torch_npu_hook)
+        _hijacker.assert_not_called()
+
+    def test_install_torch_npu_hook_hijacker_failure_warns(self):
+        # hijacker 注册抛异常 -> 打印 Warning, hook 保持未安装
+        _hijacker.side_effect = RuntimeError("hijack boom")
+        _mod._install_torch_npu_hook()
+        self.assertIsNone(_mod._torch_npu_hook)
+
+    # --- _register_handlers ---
+
+    def test_register_handlers_idempotent(self):
+        _mod._register_handlers()
+        expected = 3 + len(_mod._CPU_TENSOR_FACTORIES)
+        self.assertEqual(len(_mod._handlers), expected)
+        _hijacker.reset_mock()
+        _mod._register_handlers()  # 已注册: 早退
+        _hijacker.assert_not_called()
+        self.assertEqual(len(_mod._handlers), expected)
+
+    def test_register_handlers_partial_failure_keeps_registered(self):
+        # 单个目标注册失败仅打印 Warning, 其余已注册的保留
+        def _flaky_hijacker(**kwargs):
+            if kwargs.get("function") == "randn":
+                raise RuntimeError("hijack randn boom")
+            return "handler_%s" % kwargs.get("function")
+
+        _hijacker.side_effect = _flaky_hijacker
+        _mod._pending_enable = True
+        _mod._register_handlers()
+        expected = 3 + len(_mod._CPU_TENSOR_FACTORIES)
+        self.assertEqual(len(_mod._handlers), expected - 1)
+        self.assertFalse(_mod._pending_enable)
+
+    # --- _deferred_enable (直接调用, 不起线程, 手工控制 _pending_enable) ---
+
+    def test_deferred_enable_npu_ready_break(self):
+        # 轮询首查 npu 就绪 -> break 并注册
+        _mod._pending_enable = True
+        with patch.object(_mod, "_npu_initialized", return_value=True):
+            _mod._deferred_enable()
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
+        self.assertFalse(_mod._pending_enable)
+
+    def test_deferred_enable_pure_cpu_grace_break(self):
+        # 纯 CPU 模式: torch 已导入且 torch_npu 始终缺席, 宽限期到期后注册
+        _mod._pending_enable = True
+        with patch.object(_mod, "_npu_initialized", return_value=False), \
+                patch.object(_mod, "_torch_imported", return_value=True), \
+                patch.object(_mod, "_PURE_CPU_GRACE", 0.05):
+            _mod._deferred_enable()
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
+        self.assertFalse(_mod._pending_enable)
+
+    def test_deferred_enable_aborted_when_pending_cleared(self):
+        # disable 抢先清了 _pending_enable -> 直接返回, 不注册
+        _mod._pending_enable = False
+        _mod._deferred_enable()
+        self.assertEqual(len(_mod._handlers), 0)
+        _hijacker.assert_not_called()
+
+    def test_deferred_enable_aborted_when_handlers_exist(self):
+        # 其他通道(如 on_device_ready)已注册 -> 不重复注册
+        _mod._pending_enable = True
+        _mod._handlers.append("existing_handler")
+        _mod._deferred_enable()
+        self.assertEqual(_mod._handlers, ["existing_handler"])
+        self.assertTrue(_mod._pending_enable)
+        _hijacker.assert_not_called()
+
+    # --- enable_cpu_tensor_collect 延迟路径 ---
+
+    def test_enable_deferred_when_npu_not_ready(self):
+        # npu 未就绪: 安装 torch_npu 导入 hook 并启动延迟线程(不起真线程)
+        self.assertFalse(_mod._npu_initialized())
+        with patch.object(_mod, "threading", MagicMock()) as mthread:
+            _mod.enable_cpu_tensor_collect()
+            mthread.Thread.assert_called_once()
+            thread_kwargs = mthread.Thread.call_args[1]
+            self.assertIs(thread_kwargs["target"], _mod._deferred_enable)
+            self.assertTrue(thread_kwargs["daemon"])
+            mthread.Thread.return_value.start.assert_called_once()
+        self.assertTrue(_mod._pending_enable)
+        self.assertEqual(_mod._torch_npu_hook, "handler_001")
+        self.assertEqual(len(_mod._handlers), 0)
+
+        # 已 pending: 重复 enable 早退, 不再装 hook/起线程
+        with patch.object(_mod, "threading", MagicMock()) as mthread2:
+            _hijacker.reset_mock()
+            _mod.enable_cpu_tensor_collect()
+            mthread2.Thread.assert_not_called()
+            _hijacker.assert_not_called()
+
+    # --- on_device_ready ---
+
+    def test_on_device_ready_registers_immediately(self):
+        # C++ set_device 完成回调: 清 pending 并立即注册
+        _mod._pending_enable = True
+        _mod.on_device_ready()
+        self.assertFalse(_mod._pending_enable)
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
+        # 重复调用幂等
+        _hijacker.reset_mock()
+        _mod.on_device_ready()
+        _hijacker.assert_not_called()
+
+    # --- disable_cpu_tensor_collect ---
+
+    def test_disable_releases_handlers_and_import_hook(self):
+        _mod._register_handlers()
+        _mod._torch_npu_hook = "handler_001"
+        _mod._pending_enable = True
+        _mod.disable_cpu_tensor_collect()
+        self.assertEqual(len(_mod._handlers), 0)
+        self.assertEqual(_release.call_count, 3 + len(_mod._CPU_TENSOR_FACTORIES) + 1)
+        self.assertIsNone(_mod._torch_npu_hook)
+        self.assertFalse(_mod._pending_enable)
+
+    def test_disable_release_failure_warns(self):
+        # handler 释放与 torch_npu hook 释放均抛异常: 仅打印 Warning, 状态照常清理
+        _mod._handlers.extend(["h1", "h2"])
+        _mod._torch_npu_hook = "np_hook"
+        _release.side_effect = RuntimeError("release boom")
+        _mod.disable_cpu_tensor_collect()
+        self.assertEqual(_release.call_count, 3)
+        self.assertEqual(len(_mod._handlers), 0)
+        self.assertIsNone(_mod._torch_npu_hook)
+
+    def test_disable_flushes_pending_blocks(self):
+        # _cpu_blocks 有残留: disable 时逐块补报 FREE 后清空(start/stop 循环不残留脏地址)
+        _mod._on_cpu_tensor_created(_cpu_tensor(ptr=0x6000, nbytes=128))
+        _mod._on_cpu_tensor_created(_cpu_tensor(ptr=0x6001, nbytes=256))
+        _report.reset_mock()
+        _mod.disable_cpu_tensor_collect()
+        freed = sorted(c.args[:2] for c in _report.call_args_list)
+        self.assertEqual(freed, [(0x6000, 128), (0x6001, 256)])
+        for c in _report.call_args_list:
+            self.assertFalse(c.args[2])  # is_free
+            self.assertEqual(c.args[3], "")  # FREE 上报不带栈
+        self.assertEqual(len(_mod._cpu_blocks), 0)
+
+    def test_disable_with_no_state_is_noop(self):
+        _mod.disable_cpu_tensor_collect()
+        _release.assert_not_called()
+        self.assertEqual(len(_mod._cpu_blocks), 0)
 
 
 if __name__ == "__main__":
