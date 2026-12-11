@@ -497,5 +497,59 @@ class TestInefficientInternals(unittest.TestCase):
         conn.rollback.assert_called_once()
 
 
+class TestShadowEventSkipped(unittest.TestCase):
+    """影子事件(shadow:true)不参与离线低效显存判定(对齐在线EventRouter跳过语义)"""
+
+    def setUp(self):
+        self.ineff = load_analyzer("inefficient")
+
+    def _base_rows(self, free_attr):
+        return [
+            [1, "MALLOC", "PTA", "m", 100, 1, 1, 0, "0x10", "{allocation_id:1,size:1024}", "", ""],
+            [2, "ACCESS", "PTA", "a", 200, 1, 1, 0, "0x10", "{allocation_id:1,size:1024}", "", ""],
+            [3, "MALLOC", "PTA", "m2", 300, 1, 1, 0, "0x20", "{allocation_id:2,size:1024}", "", ""],
+            [4, "FREE", "PTA", "f", 400, 1, 1, 0, "0x10", free_attr, "", ""],
+        ]
+
+    def _analyze_csv(self, rows):
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(_HEADERS)
+            writer.writerows(rows)
+        self.addCleanup(os.unlink, path)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.ineff.check_inefficient(input_path=path)
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+
+    def test_csv_shadow_free_not_late_deallocation(self):
+        content = self._analyze_csv(self._base_rows("{allocation_id:1,size:1024,shadow:true}"))
+        self.assertNotIn("late_deallocation", content)
+
+    def test_csv_real_free_still_late_deallocation(self):
+        content = self._analyze_csv(self._base_rows("{allocation_id:1,size:1024}"))
+        self.assertIn("late_deallocation", content)
+
+    def test_db_shadow_free_not_late_deallocation(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        self.addCleanup(os.unlink, path)
+        conn = sqlite3.connect(path)
+        self.addCleanup(conn.close)
+        conn.execute(
+            "CREATE TABLE memscope_dump (%s)" % ",".join(f'"{h}" TEXT' for h in _HEADERS))
+        conn.executemany(
+            "INSERT INTO memscope_dump VALUES (%s)" % ",".join("?" * len(_HEADERS)),
+            self._base_rows('{"allocation_id":"1","size":"1024","shadow":"true"}'))
+        conn.commit()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.ineff.check_inefficient(input_path=path)
+        attrs = [str(row[0]) for row in conn.execute("SELECT Attr FROM memscope_dump")]
+        self.assertNotIn("late_deallocation", " ".join(attrs))
+
+
 if __name__ == "__main__":
     unittest.main()
