@@ -285,6 +285,10 @@ class InefficientAnalyzer(BaseAnalyzer):
         return db_events
 
     def event_handle(self, origin_event: OriginEvent):
+        # 影子事件仅用于状态维护，不参与低效显存判定（与在线EventRouter跳过语义一致）
+        attr = (origin_event.attr or "").lower()
+        if "shadow:true" in attr or '"shadow":"true"' in attr:
+            return
         # 处理OP_LAUNCH事件
         ineff_event = self._event_convert(origin_event)
         if ineff_event.event == "OP_LAUNCH":
