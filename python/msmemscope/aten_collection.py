@@ -96,7 +96,12 @@ class ArgumentHandler:
             is_output: bool,
         ) -> None:
             is_read = False
-            data_ptr = value.data_ptr()
+            try:
+                base = getattr(value, "_data", None)
+                event_tensor = base if base is not None and isinstance(base, torch.Tensor) else value
+            except Exception:
+                event_tensor = value
+            data_ptr = event_tensor.data_ptr()
 
             if not is_write and not metadata_only:
                 is_read = True
@@ -116,8 +121,8 @@ class ArgumentHandler:
             tensor_size = calculate_tensor_size(value)
             mstx.mark(
                 f"memscope-aten-ac:ptr={data_ptr};is_write={is_write};is_read={is_read};is_output={is_output};"
-                f"name={func.__module__}.{func.__name__};shape={value.shape};"
-                f"dtype={value.dtype};tensor_size={tensor_size};device={value.device}",
+                f"name={func.__module__}.{func.__name__};shape={event_tensor.shape};"
+                f"dtype={event_tensor.dtype};tensor_size={tensor_size};device={event_tensor.device}",
                 None,
             )
 

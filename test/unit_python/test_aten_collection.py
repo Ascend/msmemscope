@@ -451,6 +451,21 @@ class TestArgumentHandler(_AtenTestCase):
         self.assertEqual(len(_MARKS), 1)
         self.assertIn("is_write=False;is_read=True;is_output=False", _MARKS[0][0])
 
+    def test_wrapper_uses_underlying_storage(self):
+        # HiF8 风格 wrapper: 采集地址与字段改用底层 _data, 不再用 wrapper 自身的 data_ptr()
+        class WrapperTensor(FakeNpuTensor):
+            pass
+
+        wrapper = torch.zeros(4).as_subclass(WrapperTensor)
+        wrapper._data = torch.zeros(4, dtype=torch.uint8)
+        self._handle(wrapper, is_write=False, is_factory=False, metadata_only=False)
+        self.assertEqual(len(_MARKS), 1)
+        message = _MARKS[0][0]
+        self.assertIn(f"ptr={wrapper._data.data_ptr()};", message)
+        self.assertIn("shape=torch.Size([4])", message)
+        self.assertIn("dtype=torch.uint8", message)
+        self.assertIn("tensor_size=4", message)
+
     def test_metadata_factory_output_marks_write(self):
         # metadata_only 的 FACTORY FUNC 输出 -> is_write=True 打 mark
         self._handle(_npu_tensor(), name="new_zeros",

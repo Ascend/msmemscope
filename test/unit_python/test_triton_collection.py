@@ -401,6 +401,29 @@ class TestPureHelpers(_TcGuard):
         with mock.patch.object(tc, "torch", pytypes.SimpleNamespace(Tensor=FakeTensor)):
             self.assertEqual(tc.calculate_tensor_size(Wrapper(0x50, (1000,), itemsize=4)), 1000)
 
+    def test_append_access_mark_wrapper_uses_underlying_storage(self):
+        # HiF8 风格 wrapper: 事件地址/字段/尺寸都用 _data, 避免 wrapper.data_ptr()==0 被丢弃
+        class Base(FakeTensor):
+            def __init__(self):
+                super().__init__(0x61, (1000,), itemsize=1)
+                self.dtype = "torch.uint8"
+
+        class Wrapper(FakeTensor):
+            _data = Base()
+
+        marks = []
+        notes = []
+        with mock.patch.object(tc, "torch", pytypes.SimpleNamespace(Tensor=FakeTensor)):
+            tc._append_access_mark(
+                marks, notes.append, Wrapper(0x50, (1000,), itemsize=4),
+                "triton.k", is_read=True, is_write=False, is_output=False)
+        self.assertEqual(len(marks), 1)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("ptr=97;", marks[0])  # 0x61
+        self.assertIn("dtype=torch.uint8", marks[0])
+        self.assertIn("shape=(1000,)", marks[0])
+        self.assertIn("tensor_size=1000", marks[0])
+
     def test_is_npu_tensor_torch_branch(self):
         tmod = pytypes.ModuleType("torch")
 
