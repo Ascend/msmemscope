@@ -140,7 +140,7 @@ void ShowHelpInfo()
         << "      --block-size-threshold <N>  Only record allocations with size >= N bytes (default: 0 = collect all)"
         << std::endl
         << "      --sample-rate <N>         Explicit sampling: record 1/N of allocations (default: 1 = no" << std::endl
-        << "                                sampling; power of 2, rounded down)" << std::endl
+        << "                                sampling; power of 2, rounded up)" << std::endl
         << std::endl
         << "Input / Output options:" << std::endl
         << "  -i, --input-path <DIR>        Path(s) to input compare files (comma-separated, used with --compare)"
@@ -1124,7 +1124,7 @@ void ParseBlockSizeThreshold(const std::string &param, Config &config, bool &pri
 }
 
 // 显式采样率倒数:每1/N次分配做一次记账(块表插入+栈计数),被跳过分配对钩子
-// 完全不可见;1=不采样(默认,全量)。非2的幂输入按向下归一(钩子开窗时还会再归一)
+// 完全不可见;1=不采样(默认,全量)。非2的幂输入按向上取整(钩子开窗时归一化)
 void ParseSampleRate(const std::string &param, Config &config, bool &printHelpInfo)
 {
     uint64_t value = 0;
