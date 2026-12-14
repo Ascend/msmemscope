@@ -87,6 +87,9 @@ def _excluded_tensor_subclasses() -> Tuple[type, ...]:
 
 
 def calculate_tensor_size(tensor: Any) -> int:
+    base = getattr(tensor, "_data", None)
+    if base is not None and torch is not None and isinstance(base, torch.Tensor):
+        tensor = base
     numel_fn = getattr(tensor, "numel", None)
     elem_fn = getattr(tensor, "element_size", None)
     if callable(numel_fn) and callable(elem_fn):
