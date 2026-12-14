@@ -393,6 +393,14 @@ class TestPureHelpers(_TcGuard):
         plain = pytypes.SimpleNamespace(shape=(2, 2), itemsize=8)
         self.assertEqual(tc.calculate_tensor_size(plain), 32)  # no numel attr -> fallback
 
+    def test_calculate_tensor_size_wrapper_uses_underlying_storage(self):
+        # HiF8 风格 wrapper: 对外 element_size 跟随名义 dtype, 真实数据在 _data(1B/元素)
+        class Wrapper(FakeTensor):
+            _data = FakeTensor(0x60, (1000,), itemsize=1)
+
+        with mock.patch.object(tc, "torch", pytypes.SimpleNamespace(Tensor=FakeTensor)):
+            self.assertEqual(tc.calculate_tensor_size(Wrapper(0x50, (1000,), itemsize=4)), 1000)
+
     def test_is_npu_tensor_torch_branch(self):
         tmod = pytypes.ModuleType("torch")
 
