@@ -298,7 +298,12 @@ def _append_access_mark(
     is_output: bool,
 ) -> None:
     try:
-        data_ptr = int(tensor.data_ptr())
+        base = getattr(tensor, "_data", None)
+        event_tensor = base if base is not None and torch is not None and isinstance(base, torch.Tensor) else tensor
+    except Exception:
+        event_tensor = tensor
+    try:
+        data_ptr = int(event_tensor.data_ptr())
         tensor_size = calculate_tensor_size(tensor)
     except Exception:
         return  # nosec B110
@@ -310,10 +315,10 @@ def _append_access_mark(
         is_read=is_read,
         is_output=is_output,
         name=kernel_name,
-        shape=tensor.shape,
-        dtype=tensor.dtype,
+        shape=event_tensor.shape,
+        dtype=event_tensor.dtype,
         tensor_size=tensor_size,
-        device=tensor.device,
+        device=event_tensor.device,
     )
     mark_fn(msg)
     marks.append(msg)
