@@ -9,9 +9,9 @@ msMemScope provides analysis capabilities such as leak detection, comparison, mo
 |Memory leak|If memory is not released for a long time or memory leaks occur, msMemScope provides memory leak analysis and kernel-launch-based memory change analysis to locate and analyze problems.|
 |Memory comparison|If the memory usage differs between two steps, it may lead to excessive memory usage or even Out of Memory (OOM) errors. In this case, use the memory comparison analysis function of msMemScope to locate and analyze the problem.|
 |Memory block monitoring|In foundation model scenarios, if it is difficult to locate memory corruption, msMemScope can monitor the specified memory blocks before and after operator execution through Python APIs and CLIs. Based on changes in the memory block data, it can quickly determine the scope or exact location of memory corruption between operators.|
-|Memory decomposition|msMemScope supports memory decomposition to analyze the memory usage of the CANN layer and Ascend for PyTorch framework and outputs model weights, activations, gradients, and optimizer and other component memory usage.|
+|Memory decomposition|msMemScope supports memory decomposition to analyze the memory usage of the CANN layer and Ascend for PyTorch framework and outputs memory usage of model weights, activations, gradients, and components such as optimizers.|
 |Identification of inefficient memory|During model training and inference, some memory blocks may not be used immediately after being allocated or may not be deallocated in a timely manner after being used. msMemScope identifies the inefficient memory usage to optimize model training and inference.|
-|OOM analysis|When OOM occurs during NPU training or inference, msMemScope automatically collects the operation information that triggered the OOM, the most recently unreleased memory allocation records, and the memory allocation records with the largest usage, helping you quickly locate the root cause of the OOM.|
+|OOM analysis|When OOM occurs during NPU training or inference, msMemScope automatically collects the operation information that triggered the OOM, the most recently unfreed memory allocation records and the records with the largest allocations, helping you quickly locate the root cause of the OOM.|
 |One-click analysis|msMemScope supports one-click memory decomposition and memory snapshot to improve memory analysis usability, allowing core functions of vLLM, FSDP, and verl to be automatically hooked for quick analysis.|
 |NPU Sanitizer|For custom operators, msMemScope, in coordination with NPU Sanitizer, provides the custom operator instrumentation feature, allowing developers to feed memory read-write information into the Sanitizer analysis pipeline via a reported formatted message string for detecting multi-stream synchronization errors.|
 |Host heap memory leak detection|To address the memory growth caused by host-side process heap memory that is not released for a long time during training and inference, msMemScope aggregates and analyzes the host heap memory blocks that are allocated and not released within the detection range by call stack, and outputs a leak overview report and per-block details, enabling the location and analysis of host heap memory leaks.|
@@ -39,7 +39,7 @@ Memory leak analysis supports both online and offline modes.
 
 **Online Mode**
 
-During memory analysis, use the mstx instrumentation function to locate issues. For details about mstx instrumentation, see [MindStudio Tools Extension Library Interfaces](https://gitcode.com/Ascend/mstx/blob/master/docs/en/api_reference/README.md).
+During memory analysis, use the mstx instrumentation function to locate issues. For details about mstx instrumentation, see [MindStudio Tools Extension Library Interfaces](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/en/api_reference/README.md).
 
 1. Use msMemScope to start the user program (represented by **Application**).
 
@@ -68,14 +68,14 @@ During memory analysis, use the mstx instrumentation function to locate issues. 
 
 msMemScope supports offline leak analysis of memory events in a specified range. After using mstx to mark the memory leak analysis range, you can use this function to analyze the dumped files.
 
-1. Apply the mstx mark function to the range where leak detection is required. For details about mstx instrumentation, see [MindStudio Tools Extension Library Interfaces](https://gitcode.com/Ascend/mstx/blob/master/docs/en/api_reference/README.md).
+1. Apply the mstx mark function to the range where leak detection is required. For details about mstx instrumentation, see [MindStudio Tools Extension Library Interfaces](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/en/api_reference/README.md).
 
     > [!NOTE]
     >
     > - The mark information is used as the input of the offline analysis interfaces.
     > - Use the mark function to mark three points, which are referred to as A, B, and C. The memory allocated within the range from A to B must be deallocated before point C. Otherwise, the memory is considered as a memory leak.
 
-2. Use the msMemScope to start the user program (represented by **Application**) and obtain the dumped .csv file.
+2. Use msMemScope to start the user program (represented by **Application**) and obtain the dumped .csv file.
 
     ```shell
     msmemscope ${Application}
@@ -107,7 +107,7 @@ msMemScope supports offline leak analysis of memory events in a specified range.
 Host heap memory leak detection addresses the memory growth caused by host-side process (CPU-side) heap memory that is not released for a long time during training and inference. It aggregates the host heap memory blocks that are allocated and not released within the detection range (window) by call stack, and outputs a leak overview report and per-block details, helping you locate the leaking call stacks and the leak scale.
 
 - **Single ledger + closed-window snapshot**: The block table on the hook side is the only ledger, and no data is transferred across layers during a window. Aggregation is performed once when the window ends, keeping hot-path overhead low (full tracking by default, with no reliance on sampling).
-- **Leak location and assessment**: Outputs the call stacks of the TOP N leak sites (10 by default), the unfreed block size distribution, and per-block details (optional). Combined with the tick time series (1 second per tick), the sites are sorted by the Leak Suspicion Index (LSI) and classified into suspected leaks, growth watch, and resident baselines.
+- **Leak location and assessment**: Outputs the call stacks of the Top N leak sites (10 by default), the unfreed block size distribution, and per-block details (optional). Combined with the beat time series (1 second per beat), the sites are sorted by the Leak Suspicion Index (LSI) and classified into suspected leaks, growth watch, and resident baselines.
 - **Honest labeling**: Tracking decisions such as block threshold filtering, sampling, table-full degradation, and truncation are truthfully labeled in the "Data Health Analysis" chapter of the report, with no implicit record dropping at runtime.
 - **In-window inspection**: Supports querying an interim leak overview while the window is open through the out-of-process control channel (`msmemscope --pid <PID>`), without closing the window or affecting accounting.
 - **Three usage modes**: CLI mode, Python API mode, and out-of-process control channel mode.
@@ -238,11 +238,11 @@ The leak overview report (`leak_overview_{*stage*}.txt`) contains the following 
 
 |Chapter|Description|
 |--|--|
-|Data Health Analysis|Truthfully labels the tracking decisions of this window: detection window start and stop times, reporting mode, total allocation/deallocation counts, number of unique call stacks (key depth: K=20; a class is the attribution semantics for allocations whose first K frames are identical), number of unattributed blocks (migrated to the unknown bucket when the stack table is exceeded), dead stack eviction statistics, truncation labels (bit0 = full block table, migrated to the overflow channel; bit1 = full stack table full, new stacks migrated to the unknown bucket when dead stack reclamation has nothing to supply; bit2 = full overflow ledger, accounting stopped), overflow channel statistics, pre-window free statistics, sampling rate (sampled views are labeled when the value is not 1), block threshold and untracked statistics, and symbolization coverage. When the window data is incomplete, it is clearly labeled as "not usable as a leak conclusion".|
+|Data Health Analysis|Truthfully labels the tracking decisions of this window: detection window start and stop times, reporting mode, total allocation/deallocation counts, number of unique call stacks (key depth: K=20; a class is the attribution semantics for allocations whose first K frames are identical), number of unattributed blocks (migrated to the unknown bucket when the stack table is exceeded), dead stack eviction statistics, truncation labels (bit0 = full block table, migrated to the overflow channel; bit1 = full stack table, new stacks migrated to the unknown bucket when dead stack reclamation has nothing to supply; bit2 = full overflow ledger, accounting stopped), overflow channel statistics, pre-window free statistics, sampling rate (sampled views are labeled when the value is not 1), block threshold and untracked statistics, and symbolization coverage. When the window data is incomplete, it is clearly labeled as "not usable as a leak conclusion".|
 |Total Unfreed|Total number of blocks and bytes allocated and not released in this window (including surviving blocks in the unknown bucket and the overflow channel), an exact value obtained by traversing the ledger when the window is closed.|
 |Unfreed Block Size Distribution|Number of blocks, bytes, and proportion of unfreed blocks bucketed by size (7 buckets by default: 0–256 B, 256 B–1 KB, 1 KB–4 KB, 4 KB–32 KB, 32 KB–256 KB, 256 KB–1 MB, and above 1 MB).|
 |Pre-Window Free Size Distribution|Memory allocated before the window opened and deallocated during the window, bucketed by size (a separate channel that does not participate in leak determination and is provided for cache aging scenario analysis).|
-|TOP N Leak Sites|List of leak sites sorted in descending order of the LSI (0–100, where a higher value indicates a higher probability of a real leak) (N=10 by default, up to 1024). Each row contains: status classification (`suspected_leak` = suspected leak, `growth_watch` = growth watch, with `/turnover` appended when the turnover ratio criterion is met but the tail still grows), the LSI value, five assessment factors (Growth/Release/Lifetime/Pattern/Scale), unfreed/allocated/deallocated statistics, the sequence growth slope (B/tick) and tick count, and the complete symbolized stack text. The first row of the chapter outputs the tick series metadata (top-k=256, max-stacks=1024, tick count, and window duration). Rows for unattributed blocks are unknown bucket rows, and a missing stack text is labeled as `(unresolved stack <stack id>)`. When the sequence data is unavailable, the corresponding Growth/Pattern factor displays `-` and the reason for degradation (no_series/series_evicted/insufficient_series/no_warmup_thread) is labeled.|
+|TOP N Leak Sites|List of leak sites sorted in descending order of the LSI (0–100, where a higher value indicates a higher probability of a real leak) (N=10 by default, up to 1024). Each row contains: status classification (`suspected_leak` = suspected leak, `growth_watch` = growth watch, with `/turnover` appended when the turnover ratio criterion is met but the tail still grows), the LSI value, five assessment factors (Growth/Release/Lifetime/Pattern/Scale), unfreed/allocated/deallocated statistics, the sequence growth slope (B/beat) and beat  count, and the complete symbolized stack text. The first row of the chapter outputs the beat series metadata (top-k=256, max-stacks=1024, beat count, and window duration). Rows for unattributed blocks are unknown bucket rows, and a missing stack text is labeled as `(unresolved stack <stack id>)`. When the sequence data is unavailable, the corresponding Growth/Pattern factor displays `-` and the reason for degradation (no_series/series_evicted/insufficient_series/no_warmup_thread) is labeled.|
 |Resident Baselines|List of resident stacks with a considerable unfreed amount in the window, sorted in descending order of the unfreed amount and without occupying TOP N slots. The criterion source of each row is labeled `resident/early` (G≈0 and allocated early) or `resident/turnover` (low unfreed/allocated ratio and no growth at the tail). Closed-window reports are not truncated, while the interim overview is truncated to no more than TOP N rows. When the pre-window free size exceeds half of the total allocations within the window, the report additionally outputs a cache turnover NOTE.|
 
 ### Interim Overview Within the Window (Inspection)<a id="interim-overview-within-the-window-inspection"></a>
@@ -270,7 +270,7 @@ When the command is executed after the window is closed (or before it is opened)
 - Child processes created by fork are not covered by detection (the hooks are automatically disabled in child processes). In distributed training scenarios, each process opens its own window and generates its own report.
 - Snapshots and statistics within a detection window are pulled at once when the window is closed. If the statistics are unavailable due to an extremely early exit, the report labels them as `Snapshot: unavailable` instead of outputting speculative data.
 - If a window is not closed when the process exits, msMemScope closes it automatically and outputs the report (the closing aggregation waits for up to 120s).
-- LSI assessment depends on tick series data (1 second per tick, top-k=256 per tick, and a maximum of 1024 series stacks). When the series is missing, its slots are evicted, or it is too short, or there is no warmup thread in the entire window, the Growth/Pattern factor of the corresponding leak site displays `-`, the entry is labeled `degraded`, and the reason for degradation (no_series/series_evicted/insufficient_series/no_warmup_thread) is given, with the LSI treated as neutral.
+- LSI assessment depends on beat series data (1 second per beat, top-k=256 per beat, and a maximum of 1024 series stacks). When the series is missing, its slots are evicted, or it is too short, or there is no warmup thread in the entire window, the Growth/Pattern factor of the corresponding leak site displays `-`, the entry is labeled `degraded`, and the reason for degradation (no_series/series_evicted/insufficient_series/no_warmup_thread) is given, with the LSI treated as neutral.
 - Allocations that arrive during the snapshot freeze period of the `display host_leak summary` interim overview are counted in the statistics but do not enter the snapshot block table. The overview truthfully labels this, and the window continues normal accounting unaffected.
 - When `msmemscope --pid` is used for attached inspection, the target process must have loaded `libascend_leaks.so` (a process started through msMemScope or one that has executed `source msmemscope --load-api-env[=npu|host]`). The attach mode is mutually exclusive with `--compare` and the direct startup command. For details, see [Out-of-Process Control Channel (Dynamic Attach)](./memory_profile.md#out-of-process-control-channel-dynamic-attach).
 
@@ -278,7 +278,7 @@ When the command is executed after the window is closed (or before it is opened)
 
 - This function targets the detection of host heap memory that is not released within a range, and the report conclusions apply to the detection window only. They cannot be directly extrapolated to leaks of the process as a whole.
 - In scenarios with an extremely high allocation frequency (millions per second) and an extremely large number of long-lived blocks, once the block table capacity (20 million entries by default) is reached, allocations are migrated to the overflow channel (with no stack attribution). When the overflow ledger is also full, accounting stops, and the window data is the complete prefix before the truncation point; the report clearly states that it cannot be used as a leak conclusion. In such scenarios, explicitly set the block size threshold or the sampling rate.
-- When the stack table capacity (400 thousand entries by default) is reached, dead stacks (call stacks all of whose blocks have been released) are reclaimed to free up slots, and their historical counts are folded into the unknown bucket row. When the table is fully live, new call stacks are placed in the unknown bucket. Attribution granularity degrades but accounting continues, and the report truthfully labels this.
+- When the stack table capacity (400 thousand entries by default) is reached, dead stacks (call stacks all of whose blocks have been released) are reclaimed to free up slots, and their historical counts are folded into the unknown bucket row. In the full-live table scenario, new call stacks are placed in the unknown bucket. Attribution granularity degrades but accounting continues, and the report truthfully labels this.
 - The key depth `K` is 20 frames by default: allocations whose first 20 call stack frames are identical are grouped into the same "class". `K` can be found in the report labels. The actual key depth depends on the runtime library, and the class semantics of `K`-frame consistency may differ between library versions.
 
 ## Memory Comparison
@@ -319,6 +319,10 @@ Before using this function, collect data of two different steps.
 
     **--compare** and **--input-path** must be used together. The two file paths specified by **--input-path** must be separated by a comma (full-width or half-width). **--level** can also be set to **op**.
 
+    > [!NOTE]
+    > - The maximum size of a single input file is 8 GiB by default, and can be adjusted through the `MSMEMSCOPE_MAX_INPUT_FILE_SIZE_GB` environment variable (in GiB).
+    > - Each stage of the memory comparison has a default timeout of 60 seconds, and can be adjusted through `--timeout <SECONDS>` (in seconds, `0` means no limit). When the timeout is reached, the command prompts that the result may be incomplete.
+
 5. Check the result directory generated after the comparison between steps.
 
     ```shell
@@ -339,10 +343,10 @@ In foundation model scenarios, the computing task of a single card is highly com
 
 ### Precautions
 
- - The memory block monitoring function supports only Aten single-operator and ATB operators. You can set **--level** to specify the memory block monitoring at the op and kernel levels.
- - In the Ascend for PyTorch scenario, kernel monitoring is only performed through the Python interfaces and is not supported via **watch**. For monitoring via the Python interfaces, see [3](#3).
+ - The memory block monitoring function supports only ATen single-operator and ATB operators. You can set **--level** to specify the memory block monitoring at the op and kernel levels.
+ - In the Ascend for PyTorch scenario, kernel monitoring is only performed through the Python interfaces and is not supported via **watch**. For monitoring via the Python interfaces, see [Step 3](#3).
  - You need to limit the range of operators to be monitored and the memory block size to prevent longer dump times and excessive drive space consumption due to overly large value settings.
- - The memory block monitoring function is not supported by VLLM-Ascend because VLLM-Ascend does not support the setting of **ASCEND_LAUNCH_BLOCKING=1**.
+ - The memory block monitoring function is not supported by vLLM-Ascend because it does not support the setting of **ASCEND_LAUNCH_BLOCKING=1**.
 
 ### Usage Example
 
@@ -362,10 +366,10 @@ In foundation model scenarios, the computing task of a single card is highly com
 
     |Parameter|Description|
     |--|--|
-    |Application|Executable scripts of the user. If you need to use the Python interfaces to specify the tensor to be monitored, see [3](#3).|
-    |--watch|Enables the memory block monitoring function.<br> - **start**: optional, string type. It indicates the start of operator monitoring.<br> - **outid**: optional. It indicates the output ID of the operator. When the tensor is a list, you can specify the tensor that needs to be dumped to a given path. The value is the subscript number of the tensor in the list.<br> - **end**: mandatory, string type. It indicates the end of operator monitoring.<br> - **full-content**: optional. It indicates that all memory data is dumped to the specified path, meaning the binary file of each tensor is dumped to the path. If this value is not selected, the light-weight dump is performed, and only the hash value of the tensor is dumped to the path.<br> Example: **--watch=token0/layer0/module0/op0,token0/layer0/module0/op1,full-content**|
+    |`Application`|The user's executable script. If you need to use the Python interfaces to specify the tensor to be monitored, see [3](#3).|
+    |`--watch`|Enables the memory block monitoring function.<br> - **start**: optional, string type. It indicates the start of operator monitoring.<br> - **outid**: optional. It indicates the output ID of the operator. When the tensor is a list, you can specify the tensor that needs to be dumped to a given path. The value is the subscript number of the tensor in the list.<br> - **end**: mandatory, string type. It indicates the end of operator monitoring.<br> - **full-content**: optional. It indicates that all memory data is dumped to the specified path, meaning the binary file of each tensor is dumped to the path. If this value is not selected, the light-weight dump is performed, and only the hash value of the tensor is dumped to the path.<br> Example: **--watch=token0/layer0/module0/op0,token0/layer0/module0/op1,full-content**|
 
-3. <a id="3"></a>In the executable script of the user, invoke the Python interfaces to specify the tensor to be monitored.
+3. <a id="3"></a>In the user's executable script, invoke the Python interfaces to specify the tensor to be monitored.
 
     The interfaces of the Python watcher module are added. The **watch** interface indicates that the memory block is monitored, and the **remove** interface indicates that the memory block monitoring is canceled. There are two methods to enable memory block monitoring. For details about the parameters in the sample code, see [Table 2 Parameters-for-enabling-memory-block-monitoring](#parameters-for-enabling-memory-block-monitoring).
 
@@ -458,7 +462,7 @@ After `analysis=decompose` is configured (through the Python API or the `--analy
 |Training|Ascend for PyTorch (native Python training)|No restriction|Memory allocations such as weights, gradients, and optimizer states.|
 |Training|PyTorch FSDP1|2.6+|Memory allocations such as activations, sharded weights, all-gather buffers, and gradients in FSDP distributed training.|
 |Training|PyTorch FSDP2|2.6-2.9, 2.10+|Memory allocations such as activations, sharded weights, all-gather buffers, and gradients in FSDP2 distributed training.|
-|Inference|vllm-ascend|11.0|Memory usage of phases such as `load_weight`, `profile_run`, `kv_cache`, and `activate` during inference.|
+|Inference|vLLM-Ascend|11.0|Memory usage of phases such as `load_weight`, `profile_run`, `kv_cache`, and `activate` during inference.|
 
 > [!NOTE]
 >
@@ -603,7 +607,7 @@ The one-click analysis function can quickly enable memory decomposition or memor
 
 ### Automatic Enabling Mechanism
 
-Memory decomposition (`decompose`) supports automatic silent enabling: after `analysis=decompose` is configured (through the Python API or the `--analysis=decompose` CLI option), msMemScope traverses all registered framework hijack mappings and registers memory decomposition hooks for all of them. The hooks use a lazy activation mechanism — they take effect only when the target framework module is actually imported, and hooks for frameworks that are not installed remain silently inactive. You do not need to be aware of the framework and version in use, nor call APIs manually. For the frameworks supported by automatic decomposition, see [Automatic Decomposition](#automatic-decomposition).
+Memory decomposition (`decompose`) supports automatic silent enabling: after `analysis=decompose` is configured (through the Python API or the `--analysis=decompose` CLI option), msMemScope traverses all registered framework hijack hooks and registers memory decomposition hooks for all of them. The hooks use a lazy activation mechanism — they take effect only when the target framework module is actually imported, and hooks for frameworks that are not installed remain silently inactive. You do not need to be aware of the framework and version in use, nor call APIs manually. For the frameworks supported by automatic decomposition, see [Automatic Decomposition](#automatic-decomposition).
 
 In the vLLM inference framework, to enable memory decomposition using the one-click analysis function, you only need to configure `analysis=decompose`.
 
@@ -626,39 +630,39 @@ In CLI mode, no additional parameter is required either: `msmemscope --events=al
 
 The one-click analysis function contains two APIs. In memory snapshot scenarios, automatic enabling is not supported yet, and the following APIs still need to be called manually.
 
-- init_framework_hooks(framework,version,component,type)
+- init_framework_hooks(framework,version,component,hook_type)
 
-    This API is used to initialize the analysis patch. The following table describes its parameters.
+    This API is used to initialize the analysis hook. The following table describes its parameters.
 
     |Parameter|Description|
     |-----|-------|
-    |`framework`|Supported framework. Currently, vllm_ascend, PyTorch, verl, and MindSpeed_LLM are supported. The versions, components, and function combinations supported by each framework are listed in the following table.|
+    |`framework`|Supported framework. Currently, `vllm_ascend`, `pytorch`, `verl`, and `mindspeed_llm` are supported. The versions, components, and function combinations supported by each framework are listed in the following table.|
     |`version`|Framework version. The versions supported by each framework are listed in the following table.|
     |`component`|Component or module to be hooked. The components supported by each framework are listed in the following table.|
-    |`type`|Hook function. Currently, `decompose` (for memory decomposition) and `snapshot` (for memory snapshot) are supported. The functions available for each framework/version/component combination are listed in the following table.|
+    |`hook_type`|Hook function. Currently, `decompose` (for memory decomposition) and `snapshot` (for memory snapshot) are supported. The functions available for each framework/version/component combination are listed in the following table.|
 
     The scenarios, frameworks, versions, components, and functions supported by one-click analysis are listed in the following table.
 
     |Scenario|Framework|Version|Component|Function|
     |----|----|----|----|----|
     |Inference|vllm_ascend|11.0|worker|decompose, snapshot|
-    |Training|PyTorch|2.6+|FSDP1|decompose|
-    |Training|PyTorch|2.6-2.9, 2.10+|FSDP2|decompose|
-    |Training|MindSpeed_LLM|0.12.1|training|snapshot|
+    |Training|pytorch|2.6+|FSDP1|decompose|
+    |Training|pytorch|2.6-2.9, 2.10+|FSDP2|decompose|
+    |Training|mindspeed_llm|0.12.1|training|snapshot|
     |Reinforcement learning|verl|0.7.0|TaskRunner|snapshot|
 
-    > The version key description is the same as that in "[Automatic Decomposition](#automatic-decomposition)" part.
-    > In memory decomposition (`decompose`) scenarios, the hooks have already been enabled automatically, so manual calls are generally not required. If you call this API manually with the type set to `decompose`, automatic enabling yields (mutually exclusive semantics) and the manual registration takes precedence.
+    > The version key description is the same as in "[Automatic Decomposition](#automatic-decomposition)" section.
+    > In memory decomposition (`decompose`) scenarios, the hooks have already been enabled automatically, so manual calls are generally not required. If you call this API manually with `hook_type` set to `decompose`, automatic enabling is overridden by the manual call.
 
 - cleanup_framework_hooks()
 
-    This API is used to clear all previously applied patch functions.
+    This API is used to clear all previously applied hooks.
 
 ### Usage Example
 
 The following describes how to enable one-click memory snapshot in the vLLM inference framework.
 
-1. Set the configuration file to importing msMemScope, clear historical records through `cleanup_framework_hooks`, and use `init_framework_hooks` to configure the required framework type, version, component, and feature.
+1. Import msMemScope, call `config()` first, then clear historical hooks through `cleanup_framework_hooks`, and use `init_framework_hooks` to configure the required framework type, version, component, and feature.
 
     The following is an example:
 
@@ -692,7 +696,7 @@ The workflow consists of four steps:
 1. **Enable Sanitizer**: Call `msmemscope.enable_npu_sanitizer()` to enable NPU Sanitizer.
 2. **Report Instrumentation**: At the custom operator call site, call the native mstx interface (Python: `mstx.mark()`; C: `mstxMarkA()`) with a formatted string. In Python, pass `torch_npu.npu.current_stream().npu_stream` to specify the stream for instrumentation; in C, pass the current context's `stream` object.
 3. **Intercept and Parse**: msMemScope intercepts messages with the `sanitizer-op:` prefix at the C++ layer and parses the `name`, `read`, and `write` fields.
-4. **Trigger Analysis**: Assemble a kernel launch event and calls the native Sanitizer's `_handle_kernel_launch` interface to feed it into the analysis pipeline.
+4. **Trigger Analysis**: Assemble a kernel launch event and call the native Sanitizer's `_handle_kernel_launch` interface to feed it into the analysis pipeline.
 
 ### Message String Format
 
@@ -706,15 +710,15 @@ sanitizer-op: name=<operator_name>;read=<alias:addr:size>,...;write=<alias:addr:
 
 | Field | Type | Required | Description |
 |------|------|------|------|
-| `name` | String | Yes | Fully qualified operator name, recommended in the format of  `module.func_name` |
-| `read` | String | No | List of read memory addresses, each in `parameter_name:address:size format`, multiple items separated by commas |
+| `name` | String | Yes | Fully qualified operator name, recommended in the format of `module.func_name` |
+| `read` | String | No | List of read memory addresses, each in `parameter_name:address:size` format, multiple items separated by commas |
 | `write` | String | No | List of write memory addresses, format same as `read` |
 
 **Constraints**
 
 - `;` is the top-level field separator, `=` is the key-value separator, `,` is the list item separator, and `:` is the parameter name-address-size separator.
 - Addresses support both decimal and hexadecimal (`0x` prefix) formats.
-- If the same address appears in both  `read` and `write`, it indicates an in-place read-write operation.
+- If the same address appears in both `read` and `write`, it indicates an in-place read-write operation.
 - Parameter names are defined by the caller and should be less than 32 bytes in length.
 - The total message length must not exceed 1024 bytes.
 

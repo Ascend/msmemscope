@@ -20,7 +20,7 @@ English | [简体中文](./README.md)
 
 🔹 **[2026.04.29]**: MindStudio MemScope 26.0.0 is released! It supports collecting memory snapshots in OOM scenarios.
 
-🔹 **[2026.04.08]**: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports VLLM and MindSpeed scenarios.
+🔹 **[2026.04.08]**: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports vLLM and MindSpeed scenarios.
 
 🔹 **[2026.02.01]**: MindStudio MemScope 26.0.0-alpha.1 is released! It can collect memory snapshots under the Ascend for PyTorch framework via Python APIs, identifying memory page table attributes and writing them to disk, and obtaining the newly added memory allocation interfaces from the driver.
 
@@ -52,25 +52,29 @@ msMemScope provides two major features: memory collection and memory analysis.
         <a href="./docs/en/user_guide/memory_profile.md">Memory collection</a>
       </td>
       <td rowspan="2">
-      msMemScope supports memory event collection capabilities, allowing users to customize the memory collection scope and collection items, thereby supplying raw data for subsequent analysis.
+      msMemScope supports memory event collection capabilities, allowing users to customize the memory collection scope and collection items, thereby providing raw data for subsequent analysis.
       </td>
       <td>Collection via Python APIs</td>
       <td>This collection mode offers the ability to customize memory collection scope and collection items, as well as to collect memory events and Python trace events, enabling precise collection and efficient analysis.</td>
     </tr>
     <tr>
-      <td>Collection via CLI</td>
+      <td>Collection via the CLI</td>
       <td>This mode supports information collection via command line, facilitating memory event collection and memory analysis in non-Python scenarios.</td>
     </tr>
      <!-- Memory analysis -->
     <tr>
-      <td rowspan="5">
+      <td rowspan="6">
       <a href="./docs/en/user_guide/memory_analysis.md">Memory analysis</a>
       </td>
-      <td rowspan="5">
-        Based on the collected memory data, msMemScope provides five analysis capabilities: leak detection, comparison, monitoring, decomposition, and identification of inefficient memory, helping developers quickly diagnose and optimize memory issues.
+      <td rowspan="6">
+        Based on the collected memory data, msMemScope provides six analysis capabilities: leak detection, host heap memory leak detection, comparison, monitoring, decomposition, and identification of inefficient memory, helping developers quickly diagnose and optimize memory issues.
       </td>
       <td>Memory leak analysis</td>
-      <td>For issues such as long-term unreleased memory and memory leaks, msMemScope provides memory leak analysis and Kernel Launch-granularity memory change analysis to locate and analyze alarms.</td>
+      <td>For issues such as long-term unreleased memory and memory leaks, msMemScope provides memory leak analysis and kernel launch-granularity memory change analysis to locate and analyze alarms.</td>
+    </tr>
+    <tr>
+      <td>Host heap memory leak detection</td>
+      <td>To address the memory growth problem caused by host-side process heap memory not being released for extended periods during training and inference, msMemScope aggregates and analyzes the host heap memory blocks that were allocated but not freed within the detection interval, grouped by call stack. A leak overview report is output by default, and per-block details are additionally output in event mode, enabling the localization and analysis of host heap memory leaks.</td>
     </tr>
     <tr>
       <td>Memory comparison</td>
@@ -78,11 +82,11 @@ msMemScope provides two major features: memory collection and memory analysis.
     </tr>
     <tr>
       <td>Memory block monitoring</td>
-      <td>In large model scenarios, when memory corruption is difficult to locate, msMemScope supports monitoring specified memory blocks before and after operator execution through both Python APIs and command-line. Based on changes in memory block data, the scope or specific location of memory corruption between operators can be quickly identified.</td>
+      <td>In foundation model scenarios, when memory corruption is difficult to locate, msMemScope supports monitoring specified memory blocks before and after operator execution through Python APIs and the CLI. Based on changes in memory block data, the scope or specific location of memory corruption between operators can be quickly identified.</td>
     </tr>
     <tr>
       <td>Memory decomposition</td>
-      <td>msMemScope supports memory usage decomposition of the CANN layer and the Ascend for PyTorch framework, and outputs the detailed usage information of model weights, activations, gradients, and optimizers and other components.</td>
+      <td>msMemScope supports memory usage decomposition of the CANN layer and the Ascend for PyTorch framework, and outputs the detailed usage information of model weights, activations, gradients, and components such as optimizers.</td>
     </tr>
     <tr>
       <td>Identification of inefficient memory</td>
@@ -99,14 +103,14 @@ msMemScope provides two major features: memory collection and memory analysis.
 
 msMemScope can be installed online, offline, or from source. Choose the appropriate installation method based on your actual needs. For details, see *[msMemScope Installation Guide](./docs/en/install_guide/install_guide.md)*.
 
-msMemScope currently supports memory collection for CANN, Ascend for PyTorch, MindSpore, and Aten operator. The supported versions are listed in the following table.
+msMemScope currently supports memory collection for CANN, Ascend for PyTorch, MindSpore, and ATen operator. The supported versions are listed in the following table.
 
 | Product | Description |
 |------|------|
-| CANN | ATB (Ascend Transformer Boost) operators of CANN 8.2.RC1 and later versions. |
+| CANN | Ascend Transformer Boost (ATB) operators of CANN 8.2.RC1 and later versions. |
 | Ascend for PyTorch | Ascend for PyTorch 7.0.0 and later versions. |
 | MindSpore | MindSpore 2.7.0 and later versions. |
-| Aten operator | To collect Aten operator dispatch and access events, PyTorch 2.3.1 or later is required. |
+| ATen operator | To collect ATen operator dispatch and access events, PyTorch 2.3.1 or later is required. |
 
 ## 📘 Usage Guide
 
@@ -148,5 +152,5 @@ Contributions to the community are welcome. If you have any questions or suggest
 
 ## 🙏 Acknowledgments
 
-This tool is contributed by the Huawei Technologies Co., Ltd. and developers.<br>
+This tool is contributed by Huawei Technologies Co., Ltd. and developers.<br>
 Thank you for every PR from the community. Contributions to msMemScope are welcome.

@@ -2,13 +2,17 @@
 
 ## 🌟 What's New
 
-- **[2026.2.02]** 🎉 **MindStudio MemScope 26.0.0-alpha.1 launched!** It supports data collection via Python APIs, memory snapshot collection in the Ascend for PyTorch framework, identification of memory page table attributes and flushing, and new memory allocation API of the driver.
+- [2026.04.29]: MindStudio MemScope 26.0.0 is released! It supports collecting memory snapshots in OOM scenarios.
 
-- [2025.12.30]: The MindStudio MemScope project was debuted.
+- [2026.04.08]: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports vLLM and MindSpeed scenarios.
+
+- [2026.02.01] 🎉 **MindStudio MemScope 26.0.0-alpha.1 launched!** It supports data collection via Python APIs, memory snapshot collection in the Ascend for PyTorch framework, writing the identified memory page table attributes to the drive, and new memory allocation APIs of the driver.
+
+- [2025.12.30]: The MindStudio MemScope project was released.
 
 ## 🌏 Overview
 
-**MindStudio MemScope** (msMemScope) is a memory analysis tool developed based on the Ascend hardware to locate memory problems during model training and inference. It provides functions such as memory leak detection, memory comparison, memory block monitoring, memory decomposition, and identification of inefficient memory, helping you locate and handle problems.
+**MindStudio MemScope** (msMemScope) is a memory analysis tool developed based on the Ascend hardware to locate memory problems during model training and inference. It provides functions such as memory leak detection, host heap memory leak detection, memory comparison, memory block monitoring, memory decomposition, and identification of inefficient memory, helping you locate and handle problems.
 
 ## 🚀 Core Functions
 
@@ -37,7 +41,7 @@ msMemScope provides memory collection and analysis functions.
     </tr>
     <tr>
       <td>Collection via CLIs</td>
-      <td>Information is collected through CLIs and memory event collection and memory analysis capabilities in non-Python scenarios are supported.</td>
+      <td>In non-Python scenarios, information is collected through CLIs, supporting memory event collection and analysis.</td>
     </tr>
     <!--Memory analysis-->
     <tr>
@@ -45,7 +49,7 @@ msMemScope provides memory collection and analysis functions.
         Memory analysis
       </td>
       <td rowspan="6">
-        msMemScope provides analysis capabilities such as leak detection, comparison, monitoring, decomposition, and identification of inefficient memory based on the collected memory data, helping you quickly diagnose and optimize memory problems.
+        msMemScope provides analysis capabilities such as leak detection, host heap memory leak detection, comparison, monitoring, decomposition, and identification of inefficient memory based on the collected memory data, helping you quickly diagnose and optimize memory problems.
       </td>
       <td>Memory leak analysis</td>
       <td>If the memory is not deallocated for a long time or a memory leak occurs, msMemScope provides memory leak analysis and change analysis at the kernel launch level to locate and analyze alarms.</td>
@@ -64,7 +68,7 @@ msMemScope provides memory collection and analysis functions.
     </tr>
     <tr>
       <td>Memory decomposition</td>
-      <td>msMemScope supports memory decomposition to analyze the memory usage of the CANN layer and Ascend for PyTorch framework and outputs model weights, activations, gradients, and optimizer and other component memory usage.</td>
+      <td>msMemScope supports memory decomposition to analyze the memory usage of the CANN layer and Ascend for PyTorch framework and outputs memory usage of model weights, activations, gradients, and components such as optimizers.</td>
     </tr>
     <tr>
       <td>Identification of inefficient memory</td>

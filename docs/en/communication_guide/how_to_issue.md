@@ -34,7 +34,7 @@ To create an issue, perform the following steps:
 
 Enter the title and content of an issue on the left and set configuration items on the right.
 
-- **Assignees**: Select the handler of an issue from all members of the current repository, including the owner and collaborator.
+- **Assignees**: Select the handler of an issue from all members of the current repository, including owners and collaborators.
 - **Labels**: Add a label to an issue for issue management and filtering.
 - **Milestones**: Associate related issues with one milestone, which usually represents different versions or iterations.
 - **Priorities**: Specify a priority to quickly identify important issues.
@@ -45,7 +45,7 @@ Enter the title and content of an issue on the left and set configuration items 
 
 | Label| Description|
 | --- | --- |
-| document | A need for improvements, additions, or updates to documentation.|
+| document | Improvements, additions, or updates to documentation.|
 | installation | Installation and deployment problems, such as installation failure and dependency problems.|
 | usage | Usage problems, such as feature usage and parameter configuration.|
 | question | Consultation, such as technical consultation and feature suggestions.|
@@ -69,19 +69,19 @@ Enter the title and content of an issue on the left and set configuration items 
 - **Clear and accurate**: Use one sentence to accurately describe your issue. Avoid using vague words.
 - **Specific**: Include key information, such as the functional module and issue type.
 - **Example**
-  ✅ "The memory collection API process is suspended."
+  ✅ "The memory collection API process hangs."
   ❌ "Collection failed."
 
 ### Content Requirements
 
 1. Create an issue based on **template specifications**.
-2. Make sure your issue include **key information**:
+2. Make sure your issue includes **key information**:
    - Reproduction procedure (step-by-step)
    - Expected result vs. Actual result
    - Operating environment (Ascend hardware information, CANN version, and installed software version)
    - Screenshots or minimum reproducible code
 3. **Search before submitting**: Search for keywords on the **Issues** page to check whether your issue has been submitted.
-4. Make sure each issue reports only one defect or proposes only one function requirement.
+4. Make sure each issue reports only one defect or proposes only one feature request.
 5. Select **appropriate labels** based on the issue type.
 
 ### Code of Conduct

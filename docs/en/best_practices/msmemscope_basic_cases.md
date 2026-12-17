@@ -2,7 +2,7 @@
 
 <br>
 
-## 1. Memory Leak
+## 1. Memory Leak Detection
 
 ### 1.1 Procedure
 
@@ -58,9 +58,9 @@
 ### 1.2 Example Description
 
 - In the [Procedure](#11-procedure), a typical leak scenario is constructed: 4 MB (1024 × 1024 × 4 bytes) of device memory is allocated in each step but not released.
-- The tool detects continuous memory growth and reports the leak address, size, and associated step information in the output, corresponding to the constructed anomaly scenario.
+- The tool detects continuous memory growth and reports the leak address, size, and associated step information in the output, corresponding to the constructed leakage.
 
-## 2. Memory Comparison
+## 2. Memory Comparison Analysis
 
 ### 2.1 Procedure
 
@@ -78,7 +78,7 @@
     msmemscope --events=alloc,free --level=kernel --steps=5 --output-path=./output/step5 python train.py
     ```
 
-4. Run the `comparison` command to compare the memory usage differences between the two steps.
+4. Run the following command to compare the memory usage differences between the two steps.
 
     ```shell
     msmemscope --compare --input-path=./output/step2,./output/step5 --level=kernel
@@ -216,7 +216,7 @@
     # early_tensor is only used at this point.
     result = early_tensor + 1
 
-    # Delayed release: not released promptly after use.
+    # Late deallocation: not released promptly after use.
     used_tensor = torch.randn(2048, 2048).to(device)
     _ = used_tensor * 2  # Last usage.
 
@@ -234,8 +234,8 @@
 
 - The preceding script constructs two types of inefficient memory scenarios:
     - **Early allocation**: After `early_tensor` is allocated, `temp1` and `temp2` are allocated and freed in between before `early_tensor` is used for the first time. The tool identifies this as "early allocation."
-    - **Delayed release**: After `used_tensor` is last used, `temp3` is allocated and freed in between before `used_tensor` is released. The tool identifies this as "delayed release."
-- The tool report indicates the type, address, and size of inefficient memory, helping you optimize their memory usage strategy.
+    - **Late deallocation**: After `used_tensor` is last used, `temp3` is allocated and freed in between before `used_tensor` is released. The tool identifies this as "late deallocation."
+- The tool report indicates the type, address, and size of inefficient memory, helping you optimize your memory usage strategies.
 
 ## 6. Memory Snapshot Collection in OOM Scenario
 
@@ -275,7 +275,7 @@
     python oom_demo.py
     ```
 
-3. When OOM occurs, the tool automatically dumps snapshot information to the `memscope_dump_{timestamp}.csv` file. Refer to the "Collection via Python APIs" section in *[msMemScope User Guide](../user_guide/memory_profile.md)* and *[Output File Specification](../user_guide/output_file_spec.md)* to analyze the snapshot data.
+3. When OOM occurs, the tool automatically dumps snapshot information to the `memscope_dump_{timestamp}.csv` file. Refer to the "Collection via Python APIs" section in *[msMemScope User Guide](../user_guide/memory_profile.md)* and *[Output File Specifications](../user_guide/output_file_spec.md)* to analyze the snapshot data.
 
 ### 6.2 Example Description
 

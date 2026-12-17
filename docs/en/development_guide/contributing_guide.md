@@ -4,7 +4,7 @@ Thanks for taking time to contribute!
 
 ## Submitting an Error Report
 
-If you discover a vulnerability that does not pose a security risk within msMemScope, first search the msMemScope repository for existing issues to avoid creating duplicates. If the issue is not yet listed, then create a new one. If you discover a security-related problem, do not disclose it publicly. Please refer to the "[Handling Security Issues](#handling-security-issues)" section. All error reports must include complete information about the issue.
+If you discover a defect that does not pose a security risk within msMemScope, first search the msMemScope repository for existing issues to avoid creating duplicates. If the issue is not yet listed, then create a new one. If you discover a security-related problem, do not disclose it publicly. Please refer to the "[Handling Security Issues](#handling-security-issues)" section. All error reports must include complete information about the issue.
 
 ## Handling Security Issues
 
@@ -26,7 +26,7 @@ Please label your proposal as **Feature**. We will review and confirm it on a re
 4. Conduct local testing. All unit tests, including any new test cases, must pass before submission.
 5. Submit your code.
 6. Create a pull request (PR).
-7. Review your code based on review comments and push updates again. This process may involve multiple iterations.
+7. Revise your code in response to review comments and push updates again. This process may involve multiple iterations.
 8. After your PR is approved by the required number of reviewers, the committer will conduct the final review.
 9. After your PR is approved and all tests pass, the CI system will merge it into the project's main branch.
 
@@ -43,7 +43,7 @@ Only PRs of specific types can be reviewed. Add a proper prefix before your PR t
 
 - `[feature]`: new module features and basic features
 - `[bugfix]`: fixes for project bugs
-- `[refactor]`: re-construction of the existing modules
+- `[refactor]`: refactoring of the existing modules
 - `[docs]`: new or modified documentation
 - `[test]`: new or modified UT/STs
 - `[build]`: changes to the build system (CMake, build.py, etc.)
@@ -54,10 +54,10 @@ If your PR is in draft state and does not need to be reviewed, use the following
 
 ## Commit Requirements
 
-1. Describe code functions in each commit message. Invalid messages, such as "add adaptation file" and "first commit", will not pass the check.
+1. Each commit message should clearly describe the corresponding code change. Invalid messages, such as "add adaptation file" and "first commit", will not pass the check.
 2. Compress unnecessary commits, for example, commits with the same commit messages and consecutive code checks.
 
-If there are multiple commits, compress them into one commit record. (Although GitCode provides the `Squash merge` option for PR merging, it is still considered a best practice to sort PRs into a single concise commit in advance.)
+If there are multiple commits, compress them into one commit record. (Although GitCode provides the `Squash merge` option for PR merging, it is still considered a best practice to squash a single concise commit in advance.)
 
 ### Method 1: (Recommended) Interactive Rebasing
 
@@ -70,12 +70,12 @@ If there are multiple commits, compress them into one commit record. (Although G
 2. Select the previous commit ID of the commits to be merged and run the following command.
 
     ```shell
-    # # Replace commit_id with the actual ID.
+    # Replace commit_id with the actual ID.
     git rebase -i commit_id
     ```
 
-3. Change `pick` corresponding to the ID of the commit to be compressed to `squash` retain at least one `pick`.
-4. Save the modification, exit the current window, and open the second editing environment to adjust commit messages.
+3. Change `pick` corresponding to the ID of the commit to be compressed to `squash`. Retain at least one `pick`.
+4. Save the modification, exit the current window, and open the second editor to adjust commit messages.
 5. Change the commit message of the corresponding `pick`.
 6. Save the settings and exit.
 7. Forcibly push the updated branch (your own branch only).
@@ -120,4 +120,4 @@ If you encounter any problem or need further help during PR merging, contact the
 
 ## Submitting an Issue
 
-See [How to Issue](../communication_guide/how_to_issue.md).
+See [Issue Submission and Handling Guide](../communication_guide/how_to_issue.md).
