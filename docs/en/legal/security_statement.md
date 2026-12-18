@@ -9,7 +9,7 @@ Before using the tool, read the following security usage statement carefully to 
 
 ## Recommendations for the Running User
 
-For security and the principle of least privilege, do not install or run msMemScope with an administrator-type account such as root. Use a standard user permission instead. When the tool is run as the root user, it prints a prompt and skips the file permission verification, which poses security risks.
+For security and the principle of least privilege, do not install or run msMemScope with an administrator-type account such as root. Use standard user permissions. When the tool is run as the root user, it prints a prompt and skips the file permission verification, which poses security risks.
 
 ## File Permission Control
 
@@ -41,7 +41,7 @@ For security and the principle of least privilege, do not install or run msMemSc
 
 ## Data Security
 
-During collection and analysis, msMemScope generates performance data files in the output directory (`memscopeDumpResults` by default), including memory event records, Python and C call stacks, and memory snapshots. When the full-content mode of memory block monitoring is enabled, complete Tensor data is also saved to the drive. Host heap memory leak detection generates leak overview files and memory block detail files. These files may contain sensitive information such as user code call stacks and service data content. Pay attention to the permission control of the output directory, and clean up or properly keep the files after use.
+During collection and analysis, msMemScope generates memory data files in the output directory (`memscopeDumpResults` by default), including memory event records, Python and C call stacks, and memory snapshots. When the full-content mode of memory block monitoring is enabled, complete Tensor data is also saved to the drive. Host heap memory leak detection generates leak overview files and memory block detail files. These files may contain sensitive information such as user code call stacks and service data content. Pay attention to the permission control of the output directory, and clean up or properly keep the files after use.
 
 ## Runtime Security
 
@@ -53,7 +53,7 @@ Not involved. All msMemScope functions are executed on the local host and do not
 
 ## Public Interfaces
 
-msMemScope exposes Python APIs and command-line parameters. The Python APIs include collection control, memory snapshot collection, custom Trace instrumentation, and offline memory analysis (`analyze`, `check_leaks`, `check_inefficient`, and others). The command line supports parameters such as memory collection, memory comparison, and the out-of-process control channel. All interfaces are executed on the local host and do not involve network transmission. For details, see *[API Reference](../api_reference/api.md)* and *[Memory Collection](../user_guide/memory_profile.md)*.
+msMemScope exposes Python APIs and CLI parameters. The Python APIs include collection control, memory snapshot collection, custom Trace instrumentation, and offline memory analysis (`analyze`, `check_leaks`, `check_inefficient`, and others). The CLI supports parameters such as memory collection, memory comparison, and the out-of-process control channel. All interfaces are executed on the local host and do not involve network transmission. For details, see *[API Reference](../api_reference/api.md)* and *[Memory Collection](../user_guide/memory_profile.md)*.
 
 ## Communication Matrix
 

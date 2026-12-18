@@ -2,11 +2,11 @@
 
 ## Overview
 
-### Introduction
+**Introduction**
 
-msMemScope collects memory events and conducts memory leak detection, memory comparison, memory block monitoring, memory usage breakdown, and inefficient memory identification based on the collected events. This document describes how to use msMemScope and its functions through a simple PyTorch script.
+msMemScope collects memory events and conducts memory leak detection, memory comparison, memory block monitoring, memory usage breakdown, and identification of inefficient memory based on the collected events. This document describes how to use msMemScope and its functions through a simple PyTorch script.
 
-### Environment Setup
+**Environment Setup**
 
 Refer to [msMemScope Installation Guide](../install_guide/install_guide.md) to install msMemScope.<br>
 The following example is designed based on PyTorch and Ascend for PyTorch. Please first download and install [Ascend for PyTorch](https://www.hiascend.com/en/developer/software/ai-frameworks/pytorch/download).
@@ -21,7 +21,7 @@ The following example is designed based on PyTorch and Ascend for PyTorch. Pleas
       source <cann-path>/Ascend/cann/set_env.sh
       ```
 
-      Note: `cann-path` is the CANN installation directory.
+      Note: `cann-path` is the parent directory of the CANN installation directory (for example, if CANN is installed in `/usr/local/Ascend`, set `cann-path` to `/usr/local`). Ensure that `<cann-path>/Ascend/cann/set_env.sh` points to an existing script.
 
    2. Run the following command to configure environment variables when using msMemScope to collect memory data.
 
@@ -43,7 +43,7 @@ The following example is designed based on PyTorch and Ascend for PyTorch. Pleas
       source msmemscope --unload-api-env
       ```
 
-2. Access the repository and then run the following command to go to the `example` directory.
+2. Go to the repository and then run the following command to go to the `example` directory.
 
    ```bash
    cd ./example
@@ -64,8 +64,8 @@ The following example is designed based on PyTorch and Ascend for PyTorch. Pleas
      | ------ | -------------------------------- |
      | config | Sets parameters. For parameters not specified, use their default values.|
      | start  | Starts data collection.                      |
-     | stop   | Stops data collection                      |
-     | step   | Fixed information API of `step start` for mstx.|
+     | stop   | Stops data collection.                      |
+     | step   | Marks the start of a step using the fixed mstx `step start` marker.|
 
      Run the following command to execute the script:
 

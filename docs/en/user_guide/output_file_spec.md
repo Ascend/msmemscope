@@ -4,17 +4,17 @@
 
 msMemScope outputs the following files after it finishes memory analysis.
 
-**Table 1** Output files <a id="output-file-description -1"></a>
+**Table 1** Output files <a id="output-file-description-1"></a>
 
 |Output File|Description|
 |--|--|
 |memscope_dump_{_timestamp_}.csv|Memory information result file during memory analysis. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/device_{*device_id*}/dump** directory by default. For details, see [memscope_dump_{_timestamp_}.csv](#memscope_dump_timestampcsv).|
 |memory_compare_{*timestamp*}.csv|Memory comparison result file during memory analysis, which records baseline memory, memory comparison information, and differences after comparison. It is saved in the **memscopeDumpResults/compare** directory by default. For details, see [memory_compare_{_timestamp_}.csv](#memory_compare_timestampcsv).|
-|memscope_dump_{_timestamp_}.db|Memory information file in .db format. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/device_{*device_id*}/dump** directory by default. You can use MindStudio Insight to display this file. For details, see [MindStudio Insight Memory Tuning](https://gitcode.com/Ascend/msinsight/blob/master/docs/en/user_guide/memory_tuning/memscope_memory_tuning.md).|
-|python_trace_{_TID_}_{_timestamp_}.csv|Result file of Python Trace collection. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/device_{*device_id*}/dump** directory by default. For details, see [python_trace_{_TID_}_{_timestamp}.csv](#python_trace_tid_timestampcsv).|
+|memscope_dump_{_timestamp_}.db|Memory information file in .db format. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/device_{*device_id*}/dump** directory by default. You can use MindStudio Insight to display this file. For details, see [MindStudio Insight Memory Tuning](https://gitcode.com/Ascend/msinsight/blob/26.3.0/docs/en/user_guide/memory_tuning/memscope_memory_tuning.md).|
+|python_trace_{_TID_}_{_timestamp_}.csv|Result file of Python Trace collection. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/device_{*device_id*}/dump** directory by default. For details, see [python_trace_{_TID_}_{_timestamp_}.csv](#python_trace_tid_timestampcsv).|
 |config.json|Configuration file of custom collection via Python interfaces. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend** directory by default.|
 |leak_overview_{*stage*}.txt|Leak overview report of host heap memory leak detection. It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/host_leak** directory by default. For details, see [leak_overview_{*stage*}.txt file description](#leak_overview_stagetxt-file-description).|
-|block_detail_{*stage*}.csv|Leak code block detail file of host heap memory leak detection (generated only in event mode and when unfreed blocks exist in the window). It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/host_leak** directory by default. For details, see [block_detail_{*stage*}.csv file description](#block_detail_stagecsv-file-description).|
+|block_detail_{*stage*}.csv|Block detail file of host heap memory leak detection (generated only in event mode and when unfreed blocks exist in the window). It is saved in the **msmemscope_{*PID*}_{_timestamp_}_ascend/host_leak** directory by default. For details, see [block_detail_{*stage*}.csv file description](#block_detail_stagecsv-file-description).|
 
 ## memscope_dump_{_timestamp_}.csv
 
@@ -27,9 +27,9 @@ msMemScope outputs the following files after it finishes memory analysis.
 |ID|Event ID.|
 |Event|Event types recorded by msMemScope, including the following types:<br><ul>**SYSTEM**: system-level event.</ul><br><ul>**MALLOC**: memory allocation.</ul><br><ul>**FREE**: memory deallocation.</ul><br><ul>**ACCESS**: memory access.</ul><br><ul>**OP_LAUNCH**: operator execution.</ul><br><ul>**KERNEL_LAUNCH**: kernel execution.</ul><br><ul>**MSTX**: instrumentation.</ul><br><ul>**SNAPSHOT**: memory snapshot data.</ul><br><ul>**OOM_DETAIL**: detailed OOM analysis data.</ul><br><ul>**OOM_Snapshot**: memory snapshot data automatically recorded when an OOM occurs.</ul>|
 |Event Type|Event subtypes.<br><ul>When **Event** is **SYSTEM**, **Event Type** includes **ACL_INIT** and **ACL_FINI**.</ul><br><ul>When **Event** is **MALLOC** or **FREE**, **Event Type** includes **HAL**, **PTA**, **MindSpore**, **ATB**, **HOST**, and **PTA_WORKSPACE**.</ul><br><ul>When **Event** is **ACCESS**, **Event Type** includes **READ**, **WRITE**, and **UNKNOWN**.</ul><br><ul>When **Event** is **OP_LAUNCH**, **Event Type** includes **ATEN_START**, **ATEN_END**, **ATB_START**, and **ATB_END**.</ul><br><ul>When **Event** is **KERNEL_LAUNCH**, **Event Type** includes **KERNEL_LAUNCH**, **KERNEL_START**, and **KERNEL_END**.</ul><br><ul>When **Event** is **MSTX**, **Event Type** includes **Mark**, **Range_start**, and **Range_end**.</ul><br><ul>When **Event** is **SNAPSHOT**, **Event Type** includes **SNAPSHOT**.</ul><br><ul>When **Event** is **OOM_DETAIL**, **Event Type** includes the following types:<br>1. **OOM_TRIGGER**: information about the operation that triggers the OOM.<br> 2. **OOM_RECENT_ALLOC**: the most recently allocated but not yet freed memory records sorted by time.<br> 3. **OOM_TOP_ALLOC**: the largest allocated but not yet freed memory records sorted by size.</ul>|
-|Name|The value of **Name** depends on the value of **Event**. When the value of **Event** is any of the following, the value of **Name** has different meanings. If the value of **Event** is not one of the following values, the value of **Name** is **N/A**.<br><ul>**ACCESS**: The value of **Name** is the name or ID of the operator that triggers access. The name format may differ across operator library paths (for example, Aten/ATB uses framework operator names, while under the triton-ascend path, names are prefixed with `triton.`).</ul><br><ul>**OP_LAUNCH**: The value of **Name** is the operator name. (As above, details of the operator library path are reflected in the name prefix/form.)</ul><br><ul>**KERNEL_LAUNCH**: The value of **Name** is the kernel name.</ul><br><ul>**MSTX**: The value of **Name** is a user-defined instrumentation name.</ul><br><ul>**OOM_DETAIL**: The value of **Name** is **OOM_Trigger**, **OOM_RecentAlloc**, or **OOM_TopAlloc** depending on **Event Type**.</ul>|
+|Name|The value of **Name** depends on the value of **Event**. When the value of **Event** is any of the following, the value of **Name** has different meanings. If the value of **Event** is not one of the following values, the value of **Name** is **N/A**.<br><ul>**ACCESS**: The value of **Name** is the name or ID of the operator that triggers access. The name format may differ across operator library paths (for example, ATen/ATB uses framework operator names, while under the triton-ascend path, names are prefixed with `triton.`).</ul><br><ul>**OP_LAUNCH**: The value of **Name** is the operator name. (As above, details of the operator library path are reflected in the name prefix/form.)</ul><br><ul>**KERNEL_LAUNCH**: The value of **Name** is the kernel name.</ul><br><ul>**MSTX**: The value of **Name** is a user-defined instrumentation name.</ul><br><ul>**OOM_DETAIL**: The value of **Name** is **OOM_Trigger**, **OOM_RecentAlloc**, or **OOM_TopAlloc** depending on **Event Type**.</ul>|
 |Timestamp(ns)|Time when an event occurs.|
-|Process Id|Process ID.|
+|Process ID|Process ID.|
 |Thread ID|Thread ID.|
 |Device ID|Device information. If the ID is a number, it represents the NPU index. If the ID is set to **cpu**, it means CPU is used.|
 |Ptr|Memory address, which can be used as the ID of a memory block. The lifecycle of a memory block is from **malloc** of the same **ptr** to the next **free**.|
@@ -65,7 +65,7 @@ msMemScope outputs the following files after it finishes memory analysis.
 |StartTime(ns)|Start timestamp, which is the same as the event timestamp in the **memscope_dump_{_timestamp_}.csv** file.|
 |EndTime(ns)|End timestamp|
 |Thread Id|Thread ID|
-|Process Id|Process ID|
+|Process ID|Process ID|
 
 ## leak_overview_{_stage_}.txt File Description
 
@@ -77,7 +77,7 @@ The report is organized by sections, as shown in [**Table 5** leak_overview_{_st
 
 |Section|Content|
 |--|--|
-|Data Health Analysis|Truthfully marks the tracing decisions of this window. It includes the start/end time and duration of the detection window, the reporting mode, the total allocation/deallocation counts, the number of distinct call stacks (including the ledger key depth K and the class attribution semantics), the number of unattributed blocks and their proportion, the dead stack eviction statistics (output only when it occurs), the truncation marks (bit0 = full block table, migrated to the overflow channel; bit1 = full stack table full, new stacks migrated to the unknown bucket when dead stack reclamation has nothing to supply; bit2 = full overflow ledger, accounting stopped; only bit2 means incomplete data), the overflow channel diversion and reverse correction statistics, the pre-window free statistics, the sampling rate (a sampled view is marked when the rate is not 1), the block size threshold and untracked statistics, and the symbolization coverage (the number of unresolved stacks). When statistics are unavailable, `Snapshot: unavailable` is marked.|
+|Data Health Analysis|Truthfully marks the tracing decisions of this window. It includes the start/end time and duration of the detection window, the reporting mode, the total allocation/deallocation counts, the number of distinct call stacks (including the ledger key depth K and the class attribution semantics), the number of unattributed blocks and their proportion, the dead stack eviction statistics (output only when it occurs), the truncation marks (bit0 = full block table, migrated to the overflow channel; bit1 = full stack table, new stacks migrated to the unknown bucket when dead stack reclamation has nothing to supply; bit2 = full overflow ledger, accounting stopped; only bit2 means incomplete data), the overflow channel diversion and reverse correction statistics, the pre-window free statistics, the sampling rate (a sampled view is marked when the rate is not 1), the block size threshold and untracked statistics, and the symbolization coverage (the number of unresolved stacks). When statistics are unavailable, `Snapshot: unavailable` is marked.|
 |Total Unfreed|Total number of bytes and blocks allocated but not freed within this window (including surviving blocks in the unknown bucket and the overflow channel), together with the average and maximum values.|
 |Unfreed Block Size Distribution|Number of blocks, bytes, and proportion of unfreed blocks bucketed by size. 7 buckets by default: 0–256 B, 256 B–1 KB, 1 KB–4 KB, 4 KB–32 KB, 32 KB–256 KB, 256 KB–1 MB, and above 1 MB.|
 |Pre-Window Free Size Distribution|Number of frees and the number of bytes, bucketed by size, of memory that was allocated before the window was opened and freed during the window.|
@@ -86,7 +86,7 @@ The report is organized by sections, as shown in [**Table 5** leak_overview_{_st
 
 ### Content Example
 
-**leak_overview_{_stage_}.txt** is a plain text report (not a table file). The following is a report content example for the event mode and a single detection window (the values are for reference, not real collected data):
+**leak_overview_{_stage_}.txt** is a plain text report (not a table file). The following example shows a report for a single window in event mode (the values are for reference, not real collected data):
 
 ```text
 ====== Host Leak Overview: stage=1, pid=1234 ======
@@ -157,7 +157,7 @@ Notes:
 
 ## block_detail_{_stage_}.csv File Description
 
-Leak code block detail file of host heap memory leak detection, generated only when `--host-leak-mode=event` and unfreed blocks exist in the window. The file is saved in the `msmemscope_{*PID*}_{_timestamp_}_ascend/host_leak` directory and corresponds to the overview report with the same window number.
+Block detail file of host heap memory leak detection, generated only when `--host-leak-mode=event` and unfreed blocks exist in the window. The file is saved in the `msmemscope_{*PID*}_{_timestamp_}_ascend/host_leak` directory and corresponds to the overview report with the same window number.
 
 The file is in CSV format and its first line is the header `addr,size,alloc_ts,Call Stack(C),Call Stack(Python)`. Each block occupies one row and blocks are sorted in descending order of size (blocks of the same size are sorted in ascending order of address). The fields are shown in [**Table 6** block_detail_{_stage_}.csv file fields and meanings](#block_detail_stagecsv-file-fields-and-meanings).
 
@@ -165,11 +165,11 @@ The file is in CSV format and its first line is the header `addr,size,alloc_ts,C
 
 |Field|Meaning|Format|
 |--|--|--|
-|`addr`|Start address of the unfreed block|`0x` prefix plus 16-digit lowercase hexadecimal zero padding.|
-|`size`|Block size (bytes)|Decimal.|
-|`alloc_ts`|Allocation timestamp within the window (nanoseconds)|Decimal.|
+|`addr`|Start address of the unfreed block|`0x` followed by 16 lowercase hex digits, zero-padded|
+|`size`|Block size (bytes)|Decimal|
+|`alloc_ts`|Allocation timestamp within the window (nanoseconds)|Decimal|
 |`Call Stack(C)`|C call stack text (from the top frame to the root frame, with frames separated by line breaks); for a mixed stack (C+Python), this is the pure C stack part before the stack marker|Double-quoted string (RFC 4180 quoted field; embedded line breaks are preserved and an inner quote is escaped by doubling it). When the stack text is missing, `(unresolved stack)` is written; for the unknown bucket (blocks beyond the stack table limit), `(unknown bucket: unattributed blocks)` is written.|
-|`Call Stack(Python)`|Python frame text (the Python frame part after the marker in a mixed stack)|Same format as the C column. For stacks for which no Python frame is collected (pure C stacks or placeholder lines), this column is empty.|
+|`Call Stack(Python)`|Python frame text (the Python frame part after the marker in a mixed stack)|Same format as the C column. For stacks for which no Python frame is collected (pure C stacks or placeholder lines), this column is empty (`""`).|
 
 > [!NOTE]
 >

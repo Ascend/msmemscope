@@ -2,7 +2,7 @@
 
 ## 1. Development Environment Settings
 
-Complete the compilation and test environment setup by referring to the [msMemScope Installation Guide — Installation from Source](../install_guide/install_guide.md#231-environment-preparation) section.
+Complete the compilation and test environment setup by referring to the [msMemScope Installation Guide — Installation from Source](../install_guide/install_guide.md#23-installation-from-source) section.
 
 > **Note:** For the method for building the environment image and the accompanying software versions, see the unified MindStudio image building guide, which is not redefined in this repository.
 
@@ -18,11 +18,11 @@ msMemScope provides a consistent containerized development environment based on 
 
 | Task | Function |
 | --- | --- |
-| `Build: Release Mode` | Full Release build (equivalent to the command `python3 build.py`) |
-| `Build: Debug Mode` | Debug compilation after third-party dependencies are downloaded (with `-g -O0` debug symbols and without stripping) |
-| `Test: Build Unit Tests` | Compiles unit tests only (for debugging) |
-| `Test: Run Unit Tests` | Builds and runs unit tests (equivalent to the command `python3 build.py test`) |
-| `Clean: All Workspace` | Cleans build artifacts |
+| `Build: Release Mode` | Performs full Release build (equivalent to the command `python3 build.py`). |
+| `Build: Debug Mode` | Debugs compilation after third-party dependencies are downloaded (with `-g -O0` debug symbols and without stripping). |
+| `Test: Build Unit Tests` | Compiles unit tests only (for debugging). |
+| `Test: Run Unit Tests` | Builds and runs unit tests (equivalent to the command `python3 build.py test`). |
+| `Clean: All Workspace` | Cleans build artifacts. |
 
 **One-click debugging** (press `F5` and select a configuration): `GDB: Launch Main Program` debugs `output/bin/msmemscope.bin`; `GDB: Debug Unit Test (UT)` debugs `build/test/memscope_test`. A Debug build is performed automatically before debugging.
 
@@ -30,7 +30,7 @@ msMemScope provides a consistent containerized development environment based on 
 
 **Precautions**:
 
-- Compilation must be performed inside the container. The command-line entry point (`python3 build.py`) outside the container remains available.
+- Compilation must be performed inside the container; the command-line entry (`python3 build.py`) outside it remains usable.
 - Debug and Release artifacts overwrite each other at the same paths. When switching between the two modes, rebuild the target mode.
 - Local personal modifications to `.vscode/settings.json` do not appear in `git status` (managed with skip-worktree).
 
@@ -46,10 +46,10 @@ Note: If you use HTTPS to clone the repository, set a token as the password as r
 
 Before the first compilation and building, you need to download some dependencies of the repository. The repository provides scripts to assist in dependency download, compilation, and building.
 
-Before running the following commands, ensure that your terminal has accessed the code repository directory inside the container and the network is normal.
+Before running the following commands, ensure that your terminal has accessed the code repository directory inside the container and that the network is available.
 
 ```shell
-cd <path>/memscope   # Go to the memscope code repository directory; path is the path where the code repository project resides.
+cd <path>/msmemscope   # Go to the msmemscope code repository directory; path is the path where the code repository project resides.
 python3 build.py local test
 ```
 
@@ -73,7 +73,7 @@ After the compilation is successful, the following information is displayed.
 The default build is Release (`-O2` + strip). To use GDB breakpoint debugging, perform a Debug build (`-g -O0`, without strip):
 
 ```shell
-cd <path>/memscope   # Go to the memscope code repository directory; path is the path where the code repository project resides.
+cd <path>/msmemscope   # Go to the msmemscope code repository directory; path is the path where the code repository project resides.
 python3 build.py -e only_down_deps=true   # Download third-party dependencies only and then exit.
 cd build
 cmake .. -DCMAKE_BUILD_TYPE=Debug
@@ -92,17 +92,17 @@ make -j8
 
 > When developing with devcontainer, you do not need to run the preceding commands manually. The VS Code task panel provides one-click entries such as `Build: Debug Mode` and `Test: Build Unit Tests`, and `F5` starts GDB debugging directly.
 
-### 2.3 Developing Functions
+### 2.3 Developing Features
 
 The implementation code of msMemScope is divided into three main modules: csrc, python, and test. The directory structure is as follows:
 
 ```shell
 |-- csrc                 # C++ source code
-   |-- framework         # Command line parsing, interacting with event_trace to obtain memory events and send the events to analysis for processing.
-   |-- event_trace      # Records memory events and submits them to framework.
-   |-- analysis         # Analyzes and processes memory events.
-   |-- utility          # General non-service functions
-   |-- python_itf        # Provides the Python-bound interface layer binding for C++.
+   |-- framework         # Command line parsing, interacting with event_trace to obtain memory events and send the events to analysis for processing
+   |-- event_trace      # Records memory events and submits them to framework
+   |-- analysis         # Analyzes and processes memory events
+   |-- utility          # General non-service features
+   |-- python_itf        # Provides the Python-bound interface layer for C++
    |-- main.cpp
 |-- python              # Python source code
    |-- msmemscope
@@ -111,9 +111,9 @@ The implementation code of msMemScope is divided into three main modules: csrc, 
 
 When modifying, adding, or deleting service code, modify the corresponding test code.
 
-### 2.4 Verifying Functions
+### 2.4 Verifying Features
 
-After a function is developed, you need to debug and verify the function locally. Run the following commands to complete function building and deployment.
+After a feature is developed, you need to debug and verify the feature locally. Run the following commands to complete feature building and deployment.
 
 ```shell
 cd build
@@ -148,8 +148,8 @@ output
 
 The UT cases are stored in the `./test` directory. The gtest framework is used to perform UT. The rules for adding UT cases are as follows:
 
-1. The case directory structure must be the same as the code directory structure. The naming format is `test_functional module`.
-2. To facilitate fault locating, the case name format is `Functional module_Function to be tested_Expected result`.
+1. The case directory structure must be the same as the code directory structure. The naming format is "test_Feature module".
+2. To facilitate fault locating, the case name format is "Feature module_Feature to be tested_Expected result".
 3. If you add a directory and source code to `./csrc`, add a directory with the same name to `./test` and add test cases when compiling UT cases. In addition, add the source code directory to `./test/CMakeLists.txt`.
 
 After a test case is developed, run the following commands to automatically build and run the test case. Ensure that all test cases pass.
@@ -178,7 +178,7 @@ bash ./build/run_test_case.sh
 bash ./build/generate_coverage.sh
 ```
 
-The report is generated in the `./coverage/report.tar.gz` directory. You can download the report and open the **index.html** file using a browser.
+The report is generated in `./coverage/report.tar.gz`. You can download the report and open the **index.html** file using a browser.
 
 #### 2.4.2 Performing ST
 
@@ -199,10 +199,10 @@ If all ST cases pass, the following information is displayed.
 
 ### 2.5 Adding an Example
 
-If you have developed a new function and need to add an example to show the function, perform the following steps:
+If you have developed a new feature and need to add an example to show the feature, perform the following steps:
 
-1. Add the function directory based on the format in the `./example` directory.
-2. Add the README file of your function to describe the features, preparations, execution examples, and results.
+1. Add the feature directory based on the format in the `./example` directory.
+2. Add the README file of your feature to describe the features, preparations, execution examples, and results.
 3. Add sample execution code in API mode. Both Python and bash scripts are required.
 4. Add the following environment variable settings of API mode to the bash script:
 

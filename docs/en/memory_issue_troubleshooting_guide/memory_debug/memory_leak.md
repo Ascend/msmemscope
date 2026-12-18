@@ -1,12 +1,12 @@
 # Memory Leak
 
-- Symptom: The total memory usage keeps increasing over time and cannot be converged. This is a common recurring issue.
+- Symptom: The total memory usage keeps increasing over time and does not converge. This is a common recurring issue.
 - Impact factors: memory allocation algorithm and cache mechanism
 
 | Problem| Definition                                  | Symptom                                                          | Common Cause                                                      |
 | -------- | -------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
 | Memory leak| Memory that has outlived its lifecycle remains unreleased for extended periods.      | The physical memory usage keeps increasing, which is a common recurring issue.                          | 1. The release interface is not called in the code. 2. Inappropriate reference relationships cause unnecessary object references to be retained for long periods.|
-| Memory fragmentation| The available memory is fragmented, and large contiguous memory blocks cannot be allocated.| The physical memory usage keeps increasing (or the suite memory pool keeps expanding), but the allocated memory in the suite memory pool does not increase significantly.| 1. The service logic frequently alternates between requesting and releasing both large and small memory blocks, while some small memory blocks remain resident. 2. The memory defragmentation logic fails.|
+| Memory fragmentation| The available memory is fragmented, and large contiguous memory blocks cannot be allocated.| The physical memory usage keeps increasing (or the memory pool keeps expanding), but the allocated memory in the memory pool does not increase significantly.| 1. The service logic frequently alternates between requesting and releasing both large and small memory blocks, while some small memory blocks remain resident. 2. The memory defragmentation logic fails.|
 
 ## Clarifying Problem Information
 
@@ -16,16 +16,16 @@ At its core, a memory usage problem comes down to answering four questions: who 
 
 | Category                                      | Main Information                                                    | Description                                                        |
 | ------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| Symptom                                  | Symptom                                                    | Memory usage increased, OOM, and memory exception                                      |
+| Symptom                                  | Symptom                                                    | Increased memory usage, OOM, and memory exceptions                                      |
 | Environment                                  | Scenario                                                        | Training or inference scenario                                          |
 | Framework                                      | PyTorch, ATB, MindSpore, GE, etc.|Some memory pools support multiple methods to monitor memory.|
 | Single-operator or graph mode                            |-| The information collected in graph mode is limited, making analysis relatively difficult.                  |
 | Model                                      |-| If a self-developed model is involved, you are advised to understand its structure (such as LLaMA-like or GPT-like architectures).        |
 | Specifications                                  | Number of devices and servers                                                |-|
 | Parallelism strategy                                  |-| Specific parallel parameter configurations                                        |
-| Version                                      | Framework and version                                                  | Clarify the CANN and MindSpore/PyTorch versions. Check for recent version changes, that is, confirm whether the problem is caused by version changes.|
+| Version                                      | Framework and version                                                  | Confirm the CANN and MindSpore/PyTorch versions. Check for recent version changes, that is, confirm whether the problem is caused by version changes.|
 | Memory optimization objective                              | Time required for reproducing a problem                                                | If reproducing a problem takes more than one hour, exercise caution when configuring the collection tool's parameters. The goal is to avoid collecting invalid data while still fully supporting problem analysis.|
-| Problem location scope and expectations|-| It is recommended that you understand the customer's optimization objectives. This helps reduce redundant work and facilitates problem localization with clear goals.|
+| Problem location scope and expectations|-| Clarify the optimization goal with the requester. This helps reduce redundant work and facilitates problem localization with clear goals.|
 
 Some memory management configurations are set through environment variables. The following table lists the known configurations for related scenarios. **You can first check the status of these environment variables.**
 
@@ -107,7 +107,7 @@ If the on-chip memory leak persists after memory fragmentation is resolved, you 
 
 After collecting and analyzing memory data, if you find that several large memory blocks have remained unreleased for a long time, view their allocation call stacks to locate the code causing the memory leak.
 
-When using msMemScope to collect memory data, you are advised to follow the following configurations:
+When using msMemScope to collect memory data, you are advised to follow the configurations:
 
 - **Enable call stack collection**: Set the `call_stack` parameter to record the complete call chain of memory allocation.
 
@@ -138,7 +138,7 @@ During training, the global on-chip memory usage continuously increases.
 
     ![alt text](./figures/memscope_leak_output.png)
 
-    As shown in the figure, multiple on-chip memory blocks of about 1.5MB are leaked in each step, and a total of about 398MB on-chip memory is leaked.
+    As shown in the figure, multiple on-chip memory blocks of about 1.5 MB are leaked in each step, and a total of about 398 MB on-chip memory is leaked. This is a typical characteristic of a memory leak.
 
 4. Use MindStudio Insight for analysis.
 
@@ -150,7 +150,7 @@ Step 1: Open the data file.
 
 Step 2: View the memory block graph.
 
-In the memory block graph, you can observe that peak memory usage increases with each training epoch. Additionally, some memory blocks are generated during each epoch but never released. This reasonably suggests that these blocks are leaked on-chip memory, which drives the increase in peak on-chip memory usage.
+In the memory block graph, you can observe that peak memory usage increases with each training epoch. Additionally, some memory blocks are generated during each epoch but never released. This strongly suggests that these blocks are leaked on-chip memory, which drives the increase in peak on-chip memory usage.
 
 ![alt text](./figures/insight_block.png)
 
@@ -202,7 +202,7 @@ The difference between the two values is 1125 MB, indicating that memory fragmen
 
 **Conclusion**
 
-Based on the call stack information, line 99 of `memory_leak_demo.py` is the memory leak source, that is, `leak_tensor = torch.randn(512, 512).to(device)`. The leaked size is 398MB. According to the on-chip memory decomposition graph, the reserved on-chip memory is 1125 MB more than the on-chip memory occupied by the model, indicating that on-chip memory fragmentation occurs.
+Based on the call stack information, the leak originates on line 99 of `memory_leak_demo.py`, that is, `leak_tensor = torch.randn(512, 512).to(device)`. The leaked size is 398 MB. According to the on-chip memory decomposition graph, the reserved on-chip memory is 1125 MB more than the on-chip memory occupied by the model, indicating that on-chip memory fragmentation occurs.
 
 In addition to the preceding methods, for Python processes, we need to pay special attention to Python object leaks. The following section describes how to troubleshoot on-chip memory leaks caused by Python objects.
 
@@ -282,7 +282,7 @@ Output example:
 
 In this way, you can locate the memory growth point.
 
-##### 3. Search for the object allocation point
+#### 3. Search for the object allocation point
 
 Check the object reference relationship based on the locating result.
 

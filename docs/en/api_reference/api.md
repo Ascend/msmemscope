@@ -4,21 +4,21 @@
 
 msMemScope provides open APIs to help users analyze memory and identify memory problems.
 
-The analyzer is the new offline analysis module of msMemScope and is responsible for all offline analysis functions. You can import analyzer from msMemScope to implement memory leak analysis and custom inefficient memory identification.
+The analyzer is the new offline analysis module of msMemScope and is responsible for all offline analysis functions. You can import analyzer from msMemScope to implement memory leak analysis and custom identification of inefficient memory.
 
 msMemScope provides two methods for offline analysis: quick analysis APIs (recommended) and analyzer-based offline analysis.
 
 - Quick analysis APIs
 
-    The following table describes quick analysis APIs of msMemScope.
+    The following table describes quick analysis APIs of msMemScope. These APIs are recommended for offline analysis.
 
-    **Table 1** API list <a id="API list-1"></a>
+    **Table 1** API list <a id="API-list-1"></a>
 
     |API|Description|
     |--|--|
     |list_analyzers|Outputs all memory analysis types supported by msMemScope.|
     |get_analyzer_config|Views the parameters required for running a specific memory analysis type.|
-    |analyze|Conducts a quick analysis. It supports memory leak analysis and custom inefficient memory identification.|
+    |analyze|Conducts a quick analysis. It supports memory leak analysis and custom identification of inefficient memory.|
     |check_leaks|Supports memory leak analysis.|
     |check_inefficient|Identifies inefficient memory in a customized way.|
     |enable_npu_sanitizer|NPU Sanitizer enablement API provided by msMemScope, activating mstx instrumentation for custom operators with the native Sanitizer.|
@@ -62,14 +62,14 @@ msMemScope provides two methods for offline analysis: quick analysis APIs (recom
     |--|--|
     |LeaksAnalyzer|Memory leak analyzer|
     |LeaksConfig|Memory leak analysis parameters|
-    |InefficientConfig|Inefficiency memory analysis parameters|
-    |InefficientAnalyzer|Inefficiency memory analyzer|
+    |InefficientConfig|Inefficient memory analysis parameters|
+    |InefficientAnalyzer|Inefficient memory analyzer|
 
 ## list_analyzers
 
 **Function**
 
-This API outputs all memory analysis types supported by msMemScope and supports printing. Currently, only memory leak analysis and inefficient memory identification are supported.
+This API outputs all memory analysis types supported by msMemScope and outputs results. Currently, only memory leak analysis and identification of inefficient memory are supported.
 
 **Prototype**
 
@@ -133,7 +133,7 @@ print(ineff_para)
 
 **Function**
 
-This is an external analysis API provided by msMemScope. It supports memory leak analysis and custom inefficient memory identification.
+This is an external analysis API provided by msMemScope. It supports memory leak analysis and custom identification of inefficient memory.
 
 - Memory leak analysis
 
@@ -147,7 +147,7 @@ This is an external analysis API provided by msMemScope. It supports memory leak
 
   > [!NOTE]
   >
-  > If the input .csv or .db file already has inefficient memory identification results, using the custom identification function will not remove them. The new identification results will be added instead. If you need to perform the custom inefficient memory identification function for multiple times, you are advised to back up the original file.
+  > If the input .csv or .db file already has results of identification of inefficient memory, using the custom identification function will not remove them. The new identification results will be added instead. If you need to perform the custom identification of inefficient memory function multiple times, you are advised to back up the original file.
 
 **Prototype**
 
@@ -161,7 +161,7 @@ analyze(analyzer_type: str, **kwargs):
 
   **leaks**: see [check_leaks](#check_leaks) for details.
 
-- Custom inefficient memory identification
+- Custom identification of inefficient memory
 
   **inefficient**: see [check_inefficient](#check_inefficient) for details.
 
@@ -203,13 +203,13 @@ All input parameters must be obtained based on [list_analyzers](#list_analyzers)
 
 |Parameter|Input/Output|Description|
 |--|--|--|
-|input_path|Input|Path of the .csv file collected using msMemScope. The absolute path is required.|
+|input_path|Input|Path of the .csv file collected using msMemScope. The absolute path is required. The maximum size of a single file is 8 GiB by default, and can be adjusted through the `MSMEMSCOPE_MAX_INPUT_FILE_SIZE_GB` environment variable (in GiB).|
 |mstx_info|Input|mstx text information used for mark instrumentation, which is used to identify the range of leak analysis.|
 |start_index|Input|Index of mstx instrumentation for starting leak analysis.|
 
 **Returns**
 
-None.
+None
 
 After the API is executed, the memory leak analysis result is displayed.
 
@@ -225,7 +225,7 @@ msmemscope.check_leaks(input_path="user/memscope.csv",mstx_info="test",start_ind
 
 **Function**
 
-This is a quick analysis API provided by msMemScope for custom inefficient memory identification.
+This is a quick analysis API provided by msMemScope for custom identification of inefficient memory.
 
 **Prototype**
 
@@ -239,14 +239,14 @@ All input parameters must be obtained based on [list_analyzers](#list_analyzers)
 
 |Parameter|Input/Output|Description|
 |--|--|--|
-|input_path|Input|Path of the .csv or .db file for which offline inefficient memory identification is required.|
-|mem_size|Input|Inefficient memory threshold (unit: Bytes). Memory blocks below this threshold will not output results.|
-|inefficient_type|Input|Inefficient memory types for determining evaluation policies. Only user-concerned types are outputted. Currently, the following types are supported:<br> - **early_allocation**<br> - **late_deallocation**<br> - **temporary_idleness**|
+|input_path|Input|Path of the .csv or .db file for which offline identification of inefficient memory is required. The maximum size of a single file is 8 GiB by default, and can be adjusted through the `MSMEMSCOPE_MAX_INPUT_FILE_SIZE_GB` environment variable (in GiB).|
+|mem_size|Input|Inefficient memory threshold (unit: Byte). No results are output for memory blocks below this threshold.|
+|inefficient_type|Input|Inefficient memory types for determining evaluation policies. Only user-concerned types are output. Currently, the following types are supported:<br> - **early_allocation**<br> - **late_deallocation**<br> - **temporary_idleness**|
 |idle_threshold|Input|Threshold of the temporary idle inefficient memory API, which can be set as required.|
 
 **Returns**
 
-None.
+None
 
 After the API is executed, the analysis process is printed and displayed. The identification result is written to the original file.
 
@@ -264,7 +264,7 @@ msmemscope.check_inefficient(input_path="user/ineff.csv",mem_size=0,
 
 **Function**
 
-This is the NPU Sanitizer enablement API provided by msMemScope. Internally, this API calls `torch_npu.npu._sanitizer.enable_npu_sanitizer()` to enable the native Sanitizer, while simultaneously notifying the C++ layer to activate the capture of mstx instrumentation messages with the `sanitizer-op:` prefix. After enablement, information reported by developers via the mstx API at custom operator call sites in the required format will be intercepted and converted into kernel launch events, which are then fed into the native Sanitizer analysis pipeline for synchronous error detection.
+This is the NPU Sanitizer enablement API provided by msMemScope. Internally, this API calls `torch_npu.npu._sanitizer.enable_npu_sanitizer()` to enable the native Sanitizer, while simultaneously notifying the C++ layer to activate the capture of mstx instrumentation messages with the `sanitizer-op:` prefix. After enablement, information reported by developers via the mstx API at custom operator call sites in the required format will be intercepted and converted into kernel launch events, which are then fed into the native Sanitizer analysis pipeline for synchronization error detection.
 
 For more details, see [NPU Sanitizer](../user_guide/memory_analysis.md#npu-sanitizer).
 
@@ -291,7 +291,7 @@ import msmemscope
 msmemscope.enable_npu_sanitizer()
 
 # After enablement, report operator information at custom operator call sites via mstx.mark() according to the specification
-# Pass torch_npu.npu.current_stream().npu_stream as the second parameter  to specify the stream for instrumentation
+# Pass torch_npu.npu.current_stream().npu_stream as the second parameter to specify the stream for instrumentation
 import mstx
 import torch_npu
 mstx.mark(
