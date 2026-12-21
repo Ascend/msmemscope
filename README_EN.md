@@ -18,6 +18,12 @@ English | [简体中文](./README.md)
 
 <span style="font-size:14px;">
 
+🔹 **[2026.12.19]**: MindStudio MemScope 26.3.0 is released! It adds execution and memory access event collection for triton-ascend operators, enhances suspicious memory leak block information, supports configurable memory comparison timeouts and input file size limits, and improves the interactive experience of the out-of-process control channel.
+
+🔹 **[2026.10.14]**: MindStudio MemScope 26.2.0 is released! It adds Host heap memory leak detection, an out-of-process control channel for dynamic attach, whole-device and per-process memory curve collection, CPU Tensor memory information collection, and enhanced OOM analysis; one-click memory decomposition now supports FSDP/FSDP2/vLLM scenarios.
+
+🔹 **[2026.07.25]**: MindStudio MemScope 26.1.0 is released! It supports collecting Host pinned memory information and adds operator inter-stream race detection and custom operator instrumentation.
+
 🔹 **[2026.04.29]**: MindStudio MemScope 26.0.0 is released! It supports collecting memory snapshots in OOM scenarios.
 
 🔹 **[2026.04.08]**: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports VLLM and MindSpeed scenarios.
