@@ -18,6 +18,8 @@ English | [简体中文](./README.md)
 
 <span style="font-size:14px;">
 
+🔹 **[2026.12.07]**: MindStudio MemScope 26.3.0 is released! It adds Host heap memory leak detection, an out-of-process control channel for dynamic attach, whole-device and per-process memory curve collection, CPU Tensor memory information collection, and enhanced OOM analysis.
+
 🔹 **[2026.04.29]**: MindStudio MemScope 26.0.0 is released! It supports collecting memory snapshots in OOM scenarios.
 
 🔹 **[2026.04.08]**: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports VLLM and MindSpeed scenarios.

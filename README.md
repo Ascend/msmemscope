@@ -18,6 +18,8 @@
 
 <span style="font-size:14px;">
 
+🔹 **[2026.12.07]**：MindStudio MemScope 26.3.0版本上线！新增Host堆内存泄漏检测、进程外控制通道（动态附加）、整卡与进程显存曲线采集、CPU Tensor内存信息采集和显存OOM分析增强等能力。
+
 🔹 **[2026.04.29]**：MindStudio MemScope 26.0.0版本上线！支持OOM场景采集内存快照。
 
 🔹 **[2026.04.08]**：MindStudio MemScope 26.0.beta.1版本上线！显存占用一键拆解功能新增支持vLLM、MindSpeed场景。
