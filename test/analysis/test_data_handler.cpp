@@ -393,6 +393,31 @@ TEST_F(DataHandlerTest, DataHandlerExtra_DbMstxEventFieldsExpectWritten)
     sqlite3_finalize(stmt);
 }
 
+// DbHandler：PTA_WORKSPACE 事件落盘 Event Type 保持独立类型
+TEST_F(DataHandlerTest, DataHandlerExtra_DbPtaWorkspaceEventType)
+{
+    Config config{};
+    FillTestConfig(config);
+    DbHandler handler(config, DataType::MEMORY_EVENT, devId);
+    ASSERT_NE(handler.dataFileDb_, nullptr);
+
+    auto event = std::make_shared<EventBase>();
+    event->eventType = EventBaseType::MALLOC;
+    event->eventSubType = EventSubType::PTA_WORKSPACE;
+    event->name = "N/A";
+    event->attr = "\"{allocation_id:1,addr:0x1234,size:1024,total:2048,used:1024}\"";
+    ASSERT_TRUE(handler.Write(event));
+
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(handler.dataFileDb_,
+                                 "SELECT \"Event Type\" FROM memscope_dump ORDER BY rowid DESC LIMIT 1;",
+                                 -1, &stmt, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+    EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)), "PTA_WORKSPACE");
+    sqlite3_finalize(stmt);
+}
+
 // DbHandler：底层表被删除导致 insert 执行失败，WriteDumpRecord 返回 false
 TEST_F(DataHandlerTest, DataHandlerExtra_DbInsertStepFailedExpectFalse)
 {
