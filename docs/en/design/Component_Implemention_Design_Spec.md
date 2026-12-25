@@ -44,7 +44,7 @@ The following functional features and supporting DFX capabilities are planned an
 This section describes the software architecture of the components through the following views:
 
  * Context view: This view treats the component as a black box and describes its peripheral relationships. The dependencies show the scope of data collected by the component, covering the AI framework and application layer, the CANN layer, and the driver.
- * Logical view: Describes the interfaces anD relationships among the three major modules of the component. That is, the framework module relies on the data collection module to report data and invokes analyzers for data analysis. It also shows the submodules within each module.
+ * Logical view: Describes the interfaces and relationships among the three major modules of the component. That is, the framework module relies on the data collection module to report data and invokes analyzers for data analysis. It also shows the submodules within each module.
  * UML class diagram: A class diagram shows the detailed internal and external interfaces and relationships of each module (including submodules) in the logical view. It is the finest-grained static view.
 
 #### 2.1.2 Context View
