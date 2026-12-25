@@ -401,10 +401,10 @@ Step间内存问题可通过输出文件查询定位，输出文件详解可参�
 
         torch.npu.synchronize()
         test_tensor = torch.randn(2,3).to('npu:0')
-        msmemscope.watcher.watch(test_tensor.data_ptr(), length=1000, name="test", dump_nums=2)
+        msmemscope.watcher.watch(test_tensor.data_ptr(), length=test_tensor.nbytes, name="test", dump_nums=2)
         ...
         torch.npu.synchronize()
-        msmemscope.watcher.remove(test_tensor.data_ptr(), length=1000)
+        msmemscope.watcher.remove(test_tensor.data_ptr(), length=test_tensor.nbytes)
         ```
 
     **表 2**  开启内存块监测的参数说明 <a id="开启内存块监测的参数说明"></a>
