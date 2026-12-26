@@ -207,6 +207,44 @@ def _install_torch_npu_hook():
         print(f"[msmemscope] Warning: failed to register torch_npu import hook: {exc}")
 
 
+def _resolve_target_func(module_name, cls_name, func_name):
+    """Resolve the current function object for a hijack target, or None."""
+    mod = sys.modules.get(module_name)
+    if mod is None:
+        return None
+    parent = mod
+    if cls_name:
+        for attr in cls_name.split("."):
+            parent = getattr(parent, attr, None)
+            if parent is None:
+                return None
+    return getattr(parent, func_name, None)
+
+
+def _sync_torch_device_constructors(originals):
+    """Keep torch.device(...) context working across our factory wrappers.
+
+    ``with torch.device(...)`` is implemented by ``torch.utils._device.DeviceContext``,
+    a TorchFunctionMode that injects the context device only when the called function
+    is found in its cached ``_device_constructors()`` set (identity check). We replace
+    torch factories with Python wrappers, so a set built after registration holds the
+    wrappers while the inner call reaches dispatch with the original C function object,
+    causing device injection to be skipped and tensors to fall back to CPU. Adding the
+    originals to the set restores DeviceContext matching through our wrappers.
+    """
+    try:
+        from torch.utils import _device as torch_device  # pylint: disable=import-outside-toplevel
+
+        get_device_constructors = getattr(torch_device, "_device_constructors", None)
+        if get_device_constructors is None:
+            return
+        constructors = get_device_constructors()
+        for original in originals:
+            constructors.add(original)
+    except Exception:
+        pass
+
+
 def _register_handlers():
     """Register the torch hijack hooks (idempotent)."""
     global _pending_enable
@@ -219,11 +257,17 @@ def _register_handlers():
         ("torch", "Tensor", "cpu", _on_cpu_tensor_created),
     ]
     targets += [("torch", "", name, _on_cpu_tensor_created) for name in _CPU_TENSOR_FACTORIES]
+    originals = [
+        original
+        for module, cls, func, _ in targets
+        if (original := _resolve_target_func(module, cls, func)) is not None
+    ]
     for module, cls, func, stub in targets:
         try:
             _handlers.append(hijacker(stub=stub, module=module, cls=cls, function=func, action=POST_HOOK))
         except Exception as exc:
             print(f"[msmemscope] Warning: failed to register CPU tensor hook ({module}@{cls}@{func}): {exc}")
+    _sync_torch_device_constructors(originals)
     _pending_enable = False
 
 

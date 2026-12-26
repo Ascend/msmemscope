@@ -274,6 +274,42 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertEqual(len(_mod._handlers), expected - 1)
         self.assertFalse(_mod._pending_enable)
 
+    def test_register_handlers_syncs_device_constructors_with_originals(self):
+        # 替换前先记录原始函数对象, 替换后同步进 torch DeviceContext 的构造函数集合
+        orig_tensor = object()
+        orig_arange = object()
+        _TORCH_FAKE.tensor = orig_tensor
+        _TORCH_FAKE.arange = orig_arange
+        self.addCleanup(lambda: delattr(_TORCH_FAKE, "tensor"))
+        self.addCleanup(lambda: delattr(_TORCH_FAKE, "arange"))
+        with patch.object(_mod, "_sync_torch_device_constructors") as sync:
+            _mod._register_handlers()
+        sync.assert_called_once()
+        passed = sync.call_args[0][0]
+        self.assertIn(orig_tensor, passed)
+        self.assertIn(orig_arange, passed)
+
+    def test_sync_device_constructors_adds_originals(self):
+        constructors = set()
+        torch_utils = types.ModuleType("torch.utils")
+        device_mod = types.ModuleType("torch.utils._device")
+        device_mod._device_constructors = lambda: constructors
+        torch_utils._device = device_mod
+        sys.modules["torch.utils"] = torch_utils
+        sys.modules["torch.utils._device"] = device_mod
+        _TORCH_FAKE.utils = torch_utils
+        self.addCleanup(sys.modules.pop, "torch.utils._device", None)
+        self.addCleanup(sys.modules.pop, "torch.utils", None)
+        self.addCleanup(lambda: delattr(_TORCH_FAKE, "utils"))
+
+        orig = object()
+        _mod._sync_torch_device_constructors([orig])
+        self.assertIn(orig, constructors)
+
+    def test_sync_device_constructors_best_effort(self):
+        # torch 内部结构缺失/异常时不向外抛
+        _mod._sync_torch_device_constructors([object()])
+
     # --- _deferred_enable (直接调用, 不起线程, 手工控制 _pending_enable) ---
 
     def test_deferred_enable_npu_ready_break(self):
