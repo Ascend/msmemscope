@@ -108,6 +108,7 @@ class TestCpuTensorCollection(unittest.TestCase):
         _mod._handlers.clear()
         _mod._pending_enable = False
         _mod._torch_npu_hook = None
+        _mod._EXCLUDED_TENSOR_TYPES = None
         sys.modules.pop("torch_npu", None)  # 清理上个用例注入的假 torch_npu
         _report.reset_mock()
         _report.side_effect = None
@@ -149,6 +150,52 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertTrue(_mod._is_cpu_tensor(_cpu_tensor()))
         self.assertFalse(_mod._is_cpu_tensor(_npu_tensor()))
         self.assertFalse(_mod._is_cpu_tensor(42))
+
+    def test_is_cpu_tensor_excludes_fake_and_functional(self):
+        class FakeTensorSub(_FakeTensor):
+            pass
+
+        class FunctionalTensorSub(_FakeTensor):
+            pass
+
+        with patch.object(_mod, "_excluded_tensor_types", return_value=(FakeTensorSub, FunctionalTensorSub)):
+            fake = FakeTensorSub()
+            fake.device = types.SimpleNamespace(type="cpu")
+            functional = FunctionalTensorSub()
+            functional.device = types.SimpleNamespace(type="cpu")
+            self.assertFalse(_mod._is_cpu_tensor(fake))
+            self.assertFalse(_mod._is_cpu_tensor(functional))
+            self.assertTrue(_mod._is_cpu_tensor(_cpu_tensor()))
+            self.assertIs(_mod._on_cpu_tensor_created(fake), fake)
+            _report.assert_not_called()
+
+    def test_excluded_tensor_types_resolution(self):
+        torch_subclasses = types.ModuleType("torch._subclasses")
+        fake_mod = types.ModuleType("torch._subclasses.fake_tensor")
+        functional_mod = types.ModuleType("torch._subclasses.functional_tensor")
+
+        class FakeTensorSub(_FakeTensor):
+            pass
+
+        class FunctionalTensorSub(_FakeTensor):
+            pass
+
+        fake_mod.FakeTensor = FakeTensorSub
+        functional_mod.FunctionalTensor = FunctionalTensorSub
+        torch_subclasses.fake_tensor = fake_mod
+        torch_subclasses.functional_tensor = functional_mod
+        sys.modules["torch._subclasses"] = torch_subclasses
+        sys.modules["torch._subclasses.fake_tensor"] = fake_mod
+        sys.modules["torch._subclasses.functional_tensor"] = functional_mod
+        self.addCleanup(sys.modules.pop, "torch._subclasses.fake_tensor", None)
+        self.addCleanup(sys.modules.pop, "torch._subclasses.functional_tensor", None)
+        self.addCleanup(sys.modules.pop, "torch._subclasses", None)
+
+        self.assertEqual(_mod._excluded_tensor_types(), (FakeTensorSub, FunctionalTensorSub))
+
+    def test_excluded_tensor_types_missing_modules(self):
+        with patch.object(_mod, "_load_tensor_type", return_value=None):
+            self.assertEqual(_mod._excluded_tensor_types(), ())
 
     # --- _on_cpu_tensor_created ---
 
@@ -275,7 +322,7 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertFalse(_mod._pending_enable)
 
     def test_register_handlers_syncs_device_constructors_with_wrapped_pairs(self):
-        # 替换前记录原始函数对象, 替换后传入 (wrapper, original) 对
+        # 记录替换前后的函数对象对
         orig_tensor = object()
         orig_arange = object()
         wrapper_tensor = object()
@@ -314,7 +361,7 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.addCleanup(lambda: delattr(_TORCH_FAKE, "utils"))
 
     def test_sync_device_constructors_replaces_only_present_wrappers(self):
-        # 仅替换集合内已存在的 wrapper, 方法与不接受 device 的工厂不会被加入
+        # 只替换集合内已有 wrapper
         wrapper = object()
         original = object()
         preexisting_original = object()
@@ -340,11 +387,11 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertNotIn(non_device_original, constructors)
 
     def test_sync_device_constructors_best_effort(self):
-        # torch 内部结构缺失时不向外抛
+        # 内部结构缺失时不抛异常
         _mod._sync_torch_device_constructors([(object(), object())])
 
     def test_sync_device_constructors_swallows_constructor_error(self):
-        # _device_constructors() 自身抛异常时同样不向外抛
+        # 构造器集合抛异常时不抛
         def _raise():
             raise RuntimeError("boom")
 

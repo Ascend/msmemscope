@@ -14,6 +14,7 @@
 # See the Mulan PSL v2 for more details.
 # -------------------------------------------------------------------------
 
+import importlib
 import sys
 import threading
 import time
@@ -28,6 +29,7 @@ _handlers: List = []  # registered hijack handlers
 _pending_enable = False  # deferred enable in flight (waiting for torch_npu init)
 _torch_npu_hook = None  # torch_npu module POST_HOOK (deterministic import-complete signal)
 _PURE_CPU_GRACE = 1.0  # seconds to wait for torch_npu before assuming pure-CPU mode
+_EXCLUDED_TENSOR_TYPES = None  # cached (FakeTensor, FunctionalTensor) tuple
 
 _torch_module = None
 
@@ -85,9 +87,36 @@ def _torch():
     return _torch_module
 
 
+def _load_tensor_type(module_name, type_name):
+    try:
+        module = importlib.import_module(module_name)
+        return getattr(module, type_name, None)
+    except Exception:
+        return None
+
+
+def _excluded_tensor_types():
+    """Lazy torch virtual tensor types without real storage."""
+    global _EXCLUDED_TENSOR_TYPES
+    if _EXCLUDED_TENSOR_TYPES is None:
+        types_found = []
+        for module_name, type_name in (
+            ("torch._subclasses.fake_tensor", "FakeTensor"),
+            ("torch._subclasses.functional_tensor", "FunctionalTensor"),
+        ):
+            tensor_type = _load_tensor_type(module_name, type_name)
+            if tensor_type is not None:
+                types_found.append(tensor_type)
+        _EXCLUDED_TENSOR_TYPES = tuple(types_found)
+    return _EXCLUDED_TENSOR_TYPES
+
+
 def _is_cpu_tensor(t) -> bool:
     """Check if a value is a CPU tensor."""
-    return isinstance(t, _torch().Tensor) and t.device.type == "cpu"
+    if not isinstance(t, _torch().Tensor) or t.device.type != "cpu":
+        return False
+    excluded = _excluded_tensor_types()
+    return not (excluded and isinstance(t, excluded))
 
 
 def _format_py_stack() -> str:
@@ -222,18 +251,7 @@ def _resolve_target_func(module_name, cls_name, func_name):
 
 
 def _sync_torch_device_constructors(wrapped_pairs):
-    """Restore original factory identities in torch's DeviceContext whitelist.
-
-    ``with torch.device(...)`` is implemented by ``torch.utils._device.DeviceContext``,
-    a TorchFunctionMode that injects the context device only when the called function
-    is found in its cached ``_device_constructors()`` set (identity check). We replace
-    torch factories with Python wrappers, so a set built after registration holds the
-    wrappers while the inner call reaches dispatch with the original C function object,
-    causing device injection to be skipped and tensors to fall back to CPU. Replace
-    each wrapper present in the set with its original object so only functions PyTorch
-    itself treats as device constructors are restored: methods such as ``Tensor.to``
-    and factories that do not accept ``device=`` are never in the set and stay untouched.
-    """
+    """Keep torch.device() context working after wrapping torch factories."""
     try:
         from torch.utils import _device as torch_device  # pylint: disable=import-outside-toplevel
 
