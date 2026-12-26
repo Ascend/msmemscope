@@ -242,7 +242,7 @@ def _sync_torch_device_constructors(originals):
         for original in originals:
             constructors.add(original)
     except Exception:
-        pass
+        return
 
 
 def _register_handlers():
