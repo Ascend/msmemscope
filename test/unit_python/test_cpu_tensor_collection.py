@@ -274,26 +274,37 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertEqual(len(_mod._handlers), expected - 1)
         self.assertFalse(_mod._pending_enable)
 
-    def test_register_handlers_syncs_device_constructors_with_originals(self):
-        # 替换前先记录原始函数对象, 替换后同步进 torch DeviceContext 的构造函数集合
+    def test_register_handlers_syncs_device_constructors_with_wrapped_pairs(self):
+        # 替换前记录原始函数对象, 替换后传入 (wrapper, original) 对
         orig_tensor = object()
         orig_arange = object()
+        wrapper_tensor = object()
+        wrapper_arange = object()
         _TORCH_FAKE.tensor = orig_tensor
         _TORCH_FAKE.arange = orig_arange
         self.addCleanup(lambda: delattr(_TORCH_FAKE, "tensor"))
         self.addCleanup(lambda: delattr(_TORCH_FAKE, "arange"))
+
+        def _replace_hijacker(**kwargs):
+            func = kwargs.get("function")
+            if func == "tensor":
+                _TORCH_FAKE.tensor = wrapper_tensor
+            elif func == "arange":
+                _TORCH_FAKE.arange = wrapper_arange
+            return "handler_%s" % func
+
+        _hijacker.side_effect = _replace_hijacker
         with patch.object(_mod, "_sync_torch_device_constructors") as sync:
             _mod._register_handlers()
         sync.assert_called_once()
-        passed = sync.call_args[0][0]
-        self.assertIn(orig_tensor, passed)
-        self.assertIn(orig_arange, passed)
+        pairs = sync.call_args[0][0]
+        self.assertIn((wrapper_tensor, orig_tensor), pairs)
+        self.assertIn((wrapper_arange, orig_arange), pairs)
 
-    def test_sync_device_constructors_adds_originals(self):
-        constructors = set()
+    def _install_fake_device_module(self, get_device_constructors):
         torch_utils = types.ModuleType("torch.utils")
         device_mod = types.ModuleType("torch.utils._device")
-        device_mod._device_constructors = lambda: constructors
+        device_mod._device_constructors = get_device_constructors
         torch_utils._device = device_mod
         sys.modules["torch.utils"] = torch_utils
         sys.modules["torch.utils._device"] = device_mod
@@ -302,13 +313,43 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.addCleanup(sys.modules.pop, "torch.utils", None)
         self.addCleanup(lambda: delattr(_TORCH_FAKE, "utils"))
 
-        orig = object()
-        _mod._sync_torch_device_constructors([orig])
-        self.assertIn(orig, constructors)
+    def test_sync_device_constructors_replaces_only_present_wrappers(self):
+        # 仅替换集合内已存在的 wrapper, 方法与不接受 device 的工厂不会被加入
+        wrapper = object()
+        original = object()
+        preexisting_original = object()
+        method_wrapper = object()
+        method_original = object()
+        non_device_wrapper = object()
+        non_device_original = object()
+        constructors = {wrapper, preexisting_original}
+        self._install_fake_device_module(lambda: constructors)
+
+        _mod._sync_torch_device_constructors([
+            (wrapper, original),
+            (object(), preexisting_original),
+            (method_wrapper, method_original),
+            (non_device_wrapper, non_device_original),
+        ])
+        self.assertNotIn(wrapper, constructors)
+        self.assertIn(original, constructors)
+        self.assertIn(preexisting_original, constructors)
+        self.assertNotIn(method_wrapper, constructors)
+        self.assertNotIn(method_original, constructors)
+        self.assertNotIn(non_device_wrapper, constructors)
+        self.assertNotIn(non_device_original, constructors)
 
     def test_sync_device_constructors_best_effort(self):
-        # torch 内部结构缺失/异常时不向外抛
-        _mod._sync_torch_device_constructors([object()])
+        # torch 内部结构缺失时不向外抛
+        _mod._sync_torch_device_constructors([(object(), object())])
+
+    def test_sync_device_constructors_swallows_constructor_error(self):
+        # _device_constructors() 自身抛异常时同样不向外抛
+        def _raise():
+            raise RuntimeError("boom")
+
+        self._install_fake_device_module(_raise)
+        _mod._sync_torch_device_constructors([(object(), object())])
 
     # --- _deferred_enable (直接调用, 不起线程, 手工控制 _pending_enable) ---
 

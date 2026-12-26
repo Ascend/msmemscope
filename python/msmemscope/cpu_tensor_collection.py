@@ -221,16 +221,18 @@ def _resolve_target_func(module_name, cls_name, func_name):
     return getattr(parent, func_name, None)
 
 
-def _sync_torch_device_constructors(originals):
-    """Keep torch.device(...) context working across our factory wrappers.
+def _sync_torch_device_constructors(wrapped_pairs):
+    """Restore original factory identities in torch's DeviceContext whitelist.
 
     ``with torch.device(...)`` is implemented by ``torch.utils._device.DeviceContext``,
     a TorchFunctionMode that injects the context device only when the called function
     is found in its cached ``_device_constructors()`` set (identity check). We replace
     torch factories with Python wrappers, so a set built after registration holds the
     wrappers while the inner call reaches dispatch with the original C function object,
-    causing device injection to be skipped and tensors to fall back to CPU. Adding the
-    originals to the set restores DeviceContext matching through our wrappers.
+    causing device injection to be skipped and tensors to fall back to CPU. Replace
+    each wrapper present in the set with its original object so only functions PyTorch
+    itself treats as device constructors are restored: methods such as ``Tensor.to``
+    and factories that do not accept ``device=`` are never in the set and stay untouched.
     """
     try:
         from torch.utils import _device as torch_device  # pylint: disable=import-outside-toplevel
@@ -239,8 +241,10 @@ def _sync_torch_device_constructors(originals):
         if get_device_constructors is None:
             return
         constructors = get_device_constructors()
-        for original in originals:
-            constructors.add(original)
+        for wrapped, original in wrapped_pairs:
+            if wrapped in constructors:
+                constructors.discard(wrapped)
+                constructors.add(original)
     except Exception:
         return
 
@@ -257,17 +261,22 @@ def _register_handlers():
         ("torch", "Tensor", "cpu", _on_cpu_tensor_created),
     ]
     targets += [("torch", "", name, _on_cpu_tensor_created) for name in _CPU_TENSOR_FACTORIES]
-    originals = [
-        original
-        for module, cls, func, _ in targets
-        if (original := _resolve_target_func(module, cls, func)) is not None
-    ]
+    originals = []
+    for module, cls, func, _ in targets:
+        original = _resolve_target_func(module, cls, func)
+        if original is not None:
+            originals.append((module, cls, func, original))
     for module, cls, func, stub in targets:
         try:
             _handlers.append(hijacker(stub=stub, module=module, cls=cls, function=func, action=POST_HOOK))
         except Exception as exc:
             print(f"[msmemscope] Warning: failed to register CPU tensor hook ({module}@{cls}@{func}): {exc}")
-    _sync_torch_device_constructors(originals)
+    wrapped_pairs = []
+    for module, cls, func, original in originals:
+        wrapped = _resolve_target_func(module, cls, func)
+        if wrapped is not None:
+            wrapped_pairs.append((wrapped, original))
+    _sync_torch_device_constructors(wrapped_pairs)
     _pending_enable = False
 
 
