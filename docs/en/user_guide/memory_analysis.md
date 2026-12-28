@@ -31,7 +31,7 @@ Memory issues include memory leak, corruption, and fragmentation, which may caus
 - If the **--events** parameter needs to be set when the memory analysis function is used, ensure that the **--events** parameter contains **alloc** and **free**.
 - Do not set the **--steps** parameter when using the memory analysis function.
 - Currently, offline analysis mode supports only HAL memory leak analysis.
-- Currently, memory leak analysis does not apply to vLLM-Ascend.
+- Currently, memory leak analysis does not apply to vLLM Ascend.
 
 ### Usage Example
 
@@ -317,7 +317,7 @@ Before using this function, collect data of two different steps.
     msmemscope --compare --input-path=path1,path2 --level=kernel
     ```
 
-    **--compare** and **--input-path** must be used together. The two file paths specified by **--input-path** must be separated by a comma (full-width or half-width). **--level** can also be set to **op**.
+    **--compare** and **--input-path** must be used together. The two file paths specified by **--input-path** must be separated by commas (either ASCII comma, or full-width comma). **--level** can also be set to **op**.
 
     > [!NOTE]
     > - The maximum size of a single input file is 8 GiB by default, and can be adjusted through the `MSMEMSCOPE_MAX_INPUT_FILE_SIZE_GB` environment variable (in GiB).
@@ -346,7 +346,7 @@ In foundation model scenarios, the computing task of a single card is highly com
  - The memory block monitoring function supports only ATen single-operator and ATB operators. You can set **--level** to specify the memory block monitoring at the op and kernel levels.
  - In the Ascend for PyTorch scenario, kernel monitoring is only performed through the Python interfaces and is not supported via **watch**. For monitoring via the Python interfaces, see [Step 3](#3).
  - You need to limit the range of operators to be monitored and the memory block size to prevent longer dump times and excessive drive space consumption due to overly large value settings.
- - The memory block monitoring function is not supported by vLLM-Ascend because it does not support the setting of **ASCEND_LAUNCH_BLOCKING=1**.
+ - The memory block monitoring function is not supported by vLLM Ascend because it does not support the setting of **ASCEND_LAUNCH_BLOCKING=1**.
 
 ### Usage Example
 
@@ -405,10 +405,10 @@ In foundation model scenarios, the computing task of a single card is highly com
 
         torch.npu.synchronize()
         test_tensor = torch.randn(2,3).to('npu:0')
-        msmemscope.watcher.watch(test_tensor.data_ptr(), length=1000, name="test", dump_nums=2)
+        msmemscope.watcher.watch(test_tensor.data_ptr(), length=test_tensor.nbytes, name="test", dump_nums=2)
         ...
         torch.npu.synchronize()
-        msmemscope.watcher.remove(test_tensor.data_ptr(), length=1000)
+        msmemscope.watcher.remove(test_tensor.data_ptr(), length=test_tensor.nbytes)
         ```
 
     Table 2 Parameters for enabling memory block monitoring<a id="parameters-for-enabling-memory-block-monitoring"></a>
@@ -462,7 +462,7 @@ After `analysis=decompose` is configured (through the Python API or the `--analy
 |Training|Ascend for PyTorch (native Python training)|No restriction|Memory allocations such as weights, gradients, and optimizer states.|
 |Training|PyTorch FSDP1|2.6+|Memory allocations such as activations, sharded weights, all-gather buffers, and gradients in FSDP distributed training.|
 |Training|PyTorch FSDP2|2.6-2.9, 2.10+|Memory allocations such as activations, sharded weights, all-gather buffers, and gradients in FSDP2 distributed training.|
-|Inference|vLLM-Ascend|11.0|Memory usage of phases such as `load_weight`, `profile_run`, `kv_cache`, and `activate` during inference.|
+|Inference|vLLM Ascend|11.0|Memory usage of phases such as `load_weight`, `profile_run`, `kv_cache`, and `activate` during inference.|
 
 > [!NOTE]
 >

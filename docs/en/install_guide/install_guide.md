@@ -66,9 +66,9 @@ A return code of `0` with no failed test cases indicates that the unit tests pas
 
 #### 2.3.4 Installation
 
-##### 2.3.4.1 Preparing the RUN Package
+##### 2.3.4.1 Preparing the `.run` Package
 
-Before installing the package, grant the execute permission on the RUN package. Go to the directory where the RUN package is saved and run the following command to add the execute permission.
+Before installing the package, grant the execute permission on the `.run` package. Go to the directory where the `.run` package is saved and run the following command to add the execute permission.
 
 ```bash
 cd <path>/msmemscope/artifacts
@@ -77,7 +77,7 @@ chmod +x mindstudio-memscope_<version>_<arch>.run
 
 ##### 2.3.4.2 Installation Procedure
 
-Copy the RUN package to the running environment and run the following command to install it.
+Copy the `.run` package to the running environment and run the following command to install it.
 
 ```bash
 bash mindstudio-memscope_<version>_<arch>.run --install --install-path=<path>
@@ -168,7 +168,7 @@ Run `msmemscope --version` to view current version information before selecting 
 
 ### 6.1 Option Description
 
-This section describes the parameters related to the RUN package. This package supports one-click installation using command line options. The options can be used together. You can select the options as required.
+This section describes the parameters related to the `.run` package. This package supports one-click installation using command line options. The options can be used together. You can select the options as required.
 
 Installation command syntax: `./mindstudio-memscope_<version>_<arch>.run [options]`
 
