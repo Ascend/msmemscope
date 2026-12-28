@@ -218,10 +218,10 @@ In foundation model scenarios, the computing task of a single card is highly com
 
         torch.npu.synchronize()
         test_tensor = torch.randn(2,3).to('npu:0')
-        msmemscope.watcher.watch(test_tensor.data_ptr(), length=1000, name="test", dump_nums=2)
+        msmemscope.watcher.watch(test_tensor.data_ptr(), length=test_tensor.nbytes, name="test", dump_nums=2)
         ...
         torch.npu.synchronize()
-        msmemscope.watcher.remove(test_tensor.data_ptr(), length=1000)
+        msmemscope.watcher.remove(test_tensor.data_ptr(), length=test_tensor.nbytes)
         ```
 
     Table 2 Parameters for enabling memory block monitoring<a id="parameters-for-enabling-memory-block-monitoring"></a>
