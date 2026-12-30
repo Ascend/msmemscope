@@ -12,7 +12,7 @@
 
 - [2026.04.08]: MindStudio MemScope 26.0.beta.1 is released! The one-click memory decomposition feature now supports vLLM and MindSpeed scenarios.
 
-- [2026.02.01] 🎉 **MindStudio MemScope 26.0.0-alpha.1 launched!** It supports data collection via Python APIs, memory snapshot collection in the Ascend for PyTorch framework, writing the identified memory page table attributes to the drive, and new memory allocation APIs of the driver.
+- [2026.02.01] 🎉 **MindStudio MemScope 26.0.0-alpha.1 launched!** It supports data collection via Python APIs, memory snapshot collection in the Ascend for PyTorch framework, writing the identified memory page table attributes to disk, and new memory allocation APIs of the driver.
 
 - [2025.12.30]: The MindStudio MemScope project was released.
 
@@ -58,7 +58,7 @@ msMemScope provides memory collection and analysis functions.
         msMemScope provides analysis capabilities such as leak detection, host heap memory leak detection, comparison, monitoring, decomposition, and identification of inefficient memory based on the collected memory data, helping you quickly diagnose and optimize memory problems.
       </td>
       <td>Memory leak analysis</td>
-      <td>If the memory is not deallocated for a long time or a memory leak occurs, msMemScope provides memory leak analysis and change analysis at the kernel launch level to locate and analyze alarms.</td>
+      <td>If the memory is not deallocated for a long time or a memory leak occurs, msMemScope provides memory leak analysis and change analysis at the kernel launch level to locate and analyze leaks.</td>
     </tr>
     <tr>
       <td>Host heap memory leak detection</td>
@@ -102,8 +102,8 @@ The Huawei MindStudio full-pipeline development toolchain team is dedicated to p
         <img src="https://camo.githubusercontent.com/dd0b7ef70793ab93ce46688c049386e0755a18faab780e519df5d7f61153655e/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f576562736974652d2532333165333766663f7374796c653d666f722d7468652d6261646765266c6f676f3d6279746564616e6365266c6f676f436f6c6f723d7768697465" data-canonical-src="https://img.shields.io/badge/Website-%231e37ff?style=for-the-badge&amp;logo=bytedance&amp;logoColor=white" style="max-width: 100%;">
     </a>
     <span style="margin-left: 20px;">Ascend Assistant: </span>
-    <a href="https://gitcode.com/Ascend/msmemscope/blob/master/docs/en/communication_guide/figures/ascend_assistant.jpg">
-        <img src="https://camo.githubusercontent.com/22bbaa8aaa1bd0d664b5374d133c565213636ae50831af284ef901724e420f8f/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f5765436861742d3037433136303f7374796c653d666f722d7468652d6261646765266c6f676f3d776563686174266c6f676f436f6c6f723d7768697465" data-canonical-src="./docs/en/communication_guide/figures/ascend_assistant.jpg" style="max-width: 100%;">
+    <a href="https://gitcode.com/Ascend/msmemscope/blob/26.3.0/docs/en/communication_guide/figures/ascend_assistant.jpg">
+        <img src="https://camo.githubusercontent.com/22bbaa8aaa1bd0d664b5374d133c565213636ae50831af284ef901724e420f8f/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f5765436861742d3037433136303f7374796c653d666f722d7468652d6261646765266c6f676f3d776563686174266c6f676f436f6c6f723d7768697465" data-canonical-src="./communication_guide/figures/ascend_assistant.jpg" style="max-width: 100%;">
     </a>
 </div>
 
