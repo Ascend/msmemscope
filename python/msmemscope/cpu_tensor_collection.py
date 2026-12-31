@@ -242,8 +242,8 @@ def _init_device_constructors():
         from torch.utils._device import _device_constructors  # pylint: disable=import-outside-toplevel
 
         _device_constructors()
-    except ImportError:
-        # This private torch API may be unavailable in other versions.
+    except ImportError as exc:
+        print(f"[msmemscope] Warning: failed to import torch device constructors: {exc}")
         return
     except Exception as exc:
         print(f"[msmemscope] Warning: failed to initialize torch device constructors: {exc}")

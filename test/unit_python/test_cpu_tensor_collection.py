@@ -328,8 +328,15 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertEqual(calls, ["init", "tensor", "to", "cpu"] + _mod._CPU_TENSOR_FACTORIES)
 
     def test_register_handlers_without_device_module(self):
-        _mod._register_handlers()
+        with patch("builtins.print") as mock_print:
+            _mod._register_handlers()
         self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
+        warned = any(
+            "failed to import torch device constructors" in str(call.args[0])
+            for call in mock_print.call_args_list
+            if call.args
+        )
+        self.assertTrue(warned)
 
     def test_register_handlers_after_constructor_error(self):
         constructors = MagicMock(side_effect=RuntimeError("boom"))
