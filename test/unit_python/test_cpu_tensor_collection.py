@@ -32,14 +32,6 @@ from unittest.mock import MagicMock, patch
 _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "python", "msmemscope")
 
 
-def _get_or_create_module(name):
-    mod = sys.modules.get(name)
-    if mod is None:
-        mod = types.ModuleType(name)
-        sys.modules[name] = mod
-    return mod
-
-
 def _load_module():
     """mock torch, _msmemscope, hijacker, 加载 cpu_tensor_collection.py"""
     # mock torch
@@ -51,11 +43,13 @@ def _load_module():
     sys.modules["torch"] = torch_mod
 
     # mock msmemscope package tree
-    _get_or_create_module("msmemscope").__path__ = []
-    _get_or_create_module("msmemscope.hijacker").__path__ = []
+    for name in ("msmemscope", "msmemscope.hijacker"):
+        sys.modules[name] = types.ModuleType(name)
+        sys.modules[name].__path__ = []
 
     # mock _msmemscope._report_cpu_tensor
-    mscore = _get_or_create_module("msmemscope._msmemscope")
+    mscore = types.ModuleType("msmemscope._msmemscope")
+    sys.modules[mscore.__name__] = mscore
     mscore._report_cpu_tensor = MagicMock(return_value=True)
 
     # mock hijack_utility
@@ -73,12 +67,14 @@ def _load_module():
     return module
 
 
-_mod = _load_module()
-_TORCH_FAKE = sys.modules["torch"]  # 本文件注入的 fake torch(discover 单进程模式下可能被后导入文件替换)
-_FakeTensor = _TORCH_FAKE.Tensor
-_hijacker = sys.modules["msmemscope.hijacker.hijack_utility"].hijacker
-_release = sys.modules["msmemscope.hijacker.hijack_utility"].release
-_report = sys.modules["msmemscope._msmemscope"]._report_cpu_tensor
+# 限制 fake torch 和 hijacker 的作用域，避免影响同进程的真实 DeviceContext 测试。
+with patch.dict(sys.modules):
+    _mod = _load_module()
+    _MOCK_MODULES = {name: sys.modules[name] for name in ("torch", "msmemscope", "msmemscope._msmemscope")}
+    _FakeTensor = _MOCK_MODULES["torch"].Tensor
+    _hijacker = _mod.hijacker
+    _release = _mod.release
+    _report = _MOCK_MODULES["msmemscope._msmemscope"]._report_cpu_tensor
 
 
 def _cpu_tensor(ptr=0x1000, nbytes=1024):
@@ -99,11 +95,10 @@ def _npu_tensor():
 
 class TestCpuTensorCollection(unittest.TestCase):
     def setUp(self):
-        # discover 单进程模式下, 后导入的测试文件(如 test_optimizer_step_hook)会在
-        # import 期替换 sys.modules["torch"]; 被测源码 _torch() 是调用期惰性 import,
-        # 此处把 torch 钉回本文件注入的 fake, 保证 isinstance/属性语义成立
-        self._saved_torch = sys.modules.get("torch")
-        sys.modules["torch"] = _TORCH_FAKE
+        modules = patch.dict(sys.modules, _MOCK_MODULES)
+        modules.start()
+        self.addCleanup(modules.stop)
+        sys.modules["torch.utils._device"] = None
         _mod._cpu_blocks.clear()
         _mod._handlers.clear()
         _mod._pending_enable = False
@@ -117,13 +112,6 @@ class TestCpuTensorCollection(unittest.TestCase):
         _hijacker.side_effect = None
         _release.reset_mock()
         _release.side_effect = None
-
-    def tearDown(self):
-        # 恢复 setUp 前的 torch 现场(逐文件子进程模式下为同一个对象, 无实际变化)
-        if self._saved_torch is not None:
-            sys.modules["torch"] = self._saved_torch
-        else:
-            sys.modules.pop("torch", None)
 
     # --- enable / disable ---
 
@@ -321,33 +309,6 @@ class TestCpuTensorCollection(unittest.TestCase):
         self.assertEqual(len(_mod._handlers), expected - 1)
         self.assertFalse(_mod._pending_enable)
 
-    def test_register_handlers_syncs_device_constructors_with_wrapped_pairs(self):
-        # 记录替换前后的函数对象对
-        orig_tensor = object()
-        orig_arange = object()
-        wrapper_tensor = object()
-        wrapper_arange = object()
-        _TORCH_FAKE.tensor = orig_tensor
-        _TORCH_FAKE.arange = orig_arange
-        self.addCleanup(lambda: delattr(_TORCH_FAKE, "tensor"))
-        self.addCleanup(lambda: delattr(_TORCH_FAKE, "arange"))
-
-        def _replace_hijacker(**kwargs):
-            func = kwargs.get("function")
-            if func == "tensor":
-                _TORCH_FAKE.tensor = wrapper_tensor
-            elif func == "arange":
-                _TORCH_FAKE.arange = wrapper_arange
-            return "handler_%s" % func
-
-        _hijacker.side_effect = _replace_hijacker
-        with patch.object(_mod, "_sync_torch_device_constructors") as sync:
-            _mod._register_handlers()
-        sync.assert_called_once()
-        pairs = sync.call_args[0][0]
-        self.assertIn((wrapper_tensor, orig_tensor), pairs)
-        self.assertIn((wrapper_arange, orig_arange), pairs)
-
     def _install_fake_device_module(self, get_device_constructors):
         torch_utils = types.ModuleType("torch.utils")
         device_mod = types.ModuleType("torch.utils._device")
@@ -355,48 +316,29 @@ class TestCpuTensorCollection(unittest.TestCase):
         torch_utils._device = device_mod
         sys.modules["torch.utils"] = torch_utils
         sys.modules["torch.utils._device"] = device_mod
-        _TORCH_FAKE.utils = torch_utils
-        self.addCleanup(sys.modules.pop, "torch.utils._device", None)
-        self.addCleanup(sys.modules.pop, "torch.utils", None)
-        self.addCleanup(lambda: delattr(_TORCH_FAKE, "utils"))
 
-    def test_sync_device_constructors_replaces_only_present_wrappers(self):
-        # 只替换集合内已有 wrapper
-        wrapper = object()
-        original = object()
-        preexisting_original = object()
-        method_wrapper = object()
-        method_original = object()
-        non_device_wrapper = object()
-        non_device_original = object()
-        constructors = {wrapper, preexisting_original}
-        self._install_fake_device_module(lambda: constructors)
+    def test_device_constructors_initialized_before_first_hook(self):
+        calls = []
+        self._install_fake_device_module(lambda: calls.append("init"))
+        _hijacker.side_effect = lambda **kwargs: calls.append(kwargs["function"])
 
-        _mod._sync_torch_device_constructors([
-            (wrapper, original),
-            (object(), preexisting_original),
-            (method_wrapper, method_original),
-            (non_device_wrapper, non_device_original),
-        ])
-        self.assertNotIn(wrapper, constructors)
-        self.assertIn(original, constructors)
-        self.assertIn(preexisting_original, constructors)
-        self.assertNotIn(method_wrapper, constructors)
-        self.assertNotIn(method_original, constructors)
-        self.assertNotIn(non_device_wrapper, constructors)
-        self.assertNotIn(non_device_original, constructors)
+        _mod._register_handlers()
+        _mod._register_handlers()
 
-    def test_sync_device_constructors_best_effort(self):
-        # 内部结构缺失时不抛异常
-        _mod._sync_torch_device_constructors([(object(), object())])
+        self.assertEqual(calls, ["init", "tensor", "to", "cpu"] + _mod._CPU_TENSOR_FACTORIES)
 
-    def test_sync_device_constructors_swallows_constructor_error(self):
-        # 构造器集合抛异常时不抛
-        def _raise():
-            raise RuntimeError("boom")
+    def test_register_handlers_without_device_module(self):
+        _mod._register_handlers()
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
 
-        self._install_fake_device_module(_raise)
-        _mod._sync_torch_device_constructors([(object(), object())])
+    def test_register_handlers_after_constructor_error(self):
+        constructors = MagicMock(side_effect=RuntimeError("boom"))
+        self._install_fake_device_module(constructors)
+
+        _mod._register_handlers()
+
+        constructors.assert_called_once_with()
+        self.assertEqual(len(_mod._handlers), 3 + len(_mod._CPU_TENSOR_FACTORIES))
 
     # --- _deferred_enable (直接调用, 不起线程, 手工控制 _pending_enable) ---
 
@@ -494,8 +436,10 @@ class TestCpuTensorCollection(unittest.TestCase):
 
     def test_disable_flushes_pending_blocks(self):
         # _cpu_blocks 有残留: disable 时逐块补报 FREE 后清空(start/stop 循环不残留脏地址)
-        _mod._on_cpu_tensor_created(_cpu_tensor(ptr=0x6000, nbytes=128))
-        _mod._on_cpu_tensor_created(_cpu_tensor(ptr=0x6001, nbytes=256))
+        # 保持强引用，防止 GC 在 disable 前触发 storage 的 finalizer。
+        tensors = [_cpu_tensor(ptr=0x6000, nbytes=128), _cpu_tensor(ptr=0x6001, nbytes=256)]
+        for tensor in tensors:
+            _mod._on_cpu_tensor_created(tensor)
         _report.reset_mock()
         _mod.disable_cpu_tensor_collect()
         freed = sorted(c.args[:2] for c in _report.call_args_list)
