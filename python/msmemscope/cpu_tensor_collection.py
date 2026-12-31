@@ -14,6 +14,7 @@
 # See the Mulan PSL v2 for more details.
 # -------------------------------------------------------------------------
 
+import importlib
 import sys
 import threading
 import time
@@ -28,6 +29,7 @@ _handlers: List = []  # registered hijack handlers
 _pending_enable = False  # deferred enable in flight (waiting for torch_npu init)
 _torch_npu_hook = None  # torch_npu module POST_HOOK (deterministic import-complete signal)
 _PURE_CPU_GRACE = 1.0  # seconds to wait for torch_npu before assuming pure-CPU mode
+_EXCLUDED_TENSOR_TYPES = None  # cached (FakeTensor, FunctionalTensor) tuple
 
 _torch_module = None
 
@@ -85,9 +87,36 @@ def _torch():
     return _torch_module
 
 
+def _load_tensor_type(module_name, type_name):
+    try:
+        module = importlib.import_module(module_name)
+        return getattr(module, type_name, None)
+    except Exception:
+        return None
+
+
+def _excluded_tensor_types():
+    """Lazy torch virtual tensor types without real storage."""
+    global _EXCLUDED_TENSOR_TYPES
+    if _EXCLUDED_TENSOR_TYPES is None:
+        types_found = []
+        for module_name, type_name in (
+            ("torch._subclasses.fake_tensor", "FakeTensor"),
+            ("torch._subclasses.functional_tensor", "FunctionalTensor"),
+        ):
+            tensor_type = _load_tensor_type(module_name, type_name)
+            if tensor_type is not None:
+                types_found.append(tensor_type)
+        _EXCLUDED_TENSOR_TYPES = tuple(types_found)
+    return _EXCLUDED_TENSOR_TYPES
+
+
 def _is_cpu_tensor(t) -> bool:
     """Check if a value is a CPU tensor."""
-    return isinstance(t, _torch().Tensor) and t.device.type == "cpu"
+    if not isinstance(t, _torch().Tensor) or t.device.type != "cpu":
+        return False
+    excluded = _excluded_tensor_types()
+    return not (excluded and isinstance(t, excluded))
 
 
 def _format_py_stack() -> str:
@@ -207,12 +236,26 @@ def _install_torch_npu_hook():
         print(f"[msmemscope] Warning: failed to register torch_npu import hook: {exc}")
 
 
+def _init_device_constructors():
+    """Cache the original factories before DeviceContext can see any hijacker wrappers."""
+    try:
+        from torch.utils._device import _device_constructors  # pylint: disable=import-outside-toplevel
+
+        _device_constructors()
+    except ImportError as exc:
+        print(f"[msmemscope] Warning: failed to import torch device constructors: {exc}")
+        return
+    except Exception as exc:
+        print(f"[msmemscope] Warning: failed to initialize torch device constructors: {exc}")
+
+
 def _register_handlers():
     """Register the torch hijack hooks (idempotent)."""
     global _pending_enable
     if _handlers:
         return
     _torch()  # ensure torch imported before hijacker resolves "torch" module
+    _init_device_constructors()
     targets = [
         ("torch", "", "tensor", _on_cpu_tensor_created),
         ("torch", "Tensor", "to", _on_cpu_tensor_created),
